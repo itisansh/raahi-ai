@@ -330,7 +330,13 @@ export function TripMap({
       clearUserMarkerRef.current();
     });
 
-    map.on("error", () => setFailed(true));
+    map.on("error", (event) => {
+      // Transient tile/glyph errors also emit "error"; only show the fatal
+      // overlay if initial style loading fails before the map becomes ready.
+      if (readyRef.current) return;
+      if ((event as { sourceId?: unknown }).sourceId) return;
+      if (!map.isStyleLoaded()) setFailed(true);
+    });
     map.on("contextmenu", (e) => {
       contextRef.current?.(e.lngLat.lng, e.lngLat.lat);
     });
@@ -338,7 +344,7 @@ export function TripMap({
       readyRef.current = true;
       map.resize();
       // trigger the first sync
-      setFailed((f) => f);
+      setFailed(false);
       syncRef.current();
       const pos = lastUserPosRef.current;
       if (pos) ensureUserMarkerRef.current(pos.lng, pos.lat);
@@ -351,8 +357,6 @@ export function TripMap({
     // Sidebar and chat widths change without a browser resize event.
     const resizeObserver = new ResizeObserver(() => {
       map.resize();
-      lastFitRef.current = null;
-      syncRef.current();
     });
     resizeObserver.observe(containerRef.current);
     return () => {

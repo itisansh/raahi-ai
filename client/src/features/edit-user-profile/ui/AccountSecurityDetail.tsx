@@ -30,7 +30,9 @@ export function AccountSecurityDetail({
     <div className="flex max-w-[520px] flex-col gap-5">
       {view === "email" ? <EmailPanel security={security} /> : null}
       {view === "password" ? <PasswordPanel security={security} /> : null}
-      {view === "twoFactor" ? <TwoFactorPanel security={security} /> : null}
+      {view === "twoFactor" ? (
+        <TwoFactorPanel security={security} onDone={onDone} />
+      ) : null}
     </div>
   );
 }
@@ -227,19 +229,23 @@ function PasswordPanel({
 
 function TwoFactorPanel({
   security,
+  onDone,
 }: {
   security: Security;
+  onDone: () => void;
 }): React.ReactElement {
-  if (security.twoFactorEnabled) {
+  if (security.twoFactorEnabled && security.twoFactorEnableStep !== "backup") {
     return <TwoFactorManage security={security} />;
   }
-  return <TwoFactorEnable security={security} />;
+  return <TwoFactorEnable security={security} onDone={onDone} />;
 }
 
 function TwoFactorEnable({
   security,
+  onDone,
 }: {
   security: Security;
+  onDone: () => void;
 }): React.ReactElement {
   const { t } = useTranslation("common");
   const {
@@ -311,6 +317,13 @@ function TwoFactorEnable({
           {t("settings.profile.security.twoFactor.backupHint")}
         </p>
         <BackupCodeGrid codes={backupCodes} />
+        <Button
+          type="button"
+          className="self-start active:scale-[0.96]"
+          onClick={onDone}
+        >
+          {t("settings.profile.security.twoFactor.done")}
+        </Button>
       </>
     );
   }

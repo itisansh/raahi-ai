@@ -309,8 +309,8 @@ export function useAccountSecurity({ onClose }: { onClose: () => void }) {
         setTotpCode("");
         return;
       }
-      await refetch();
       setTwoFactorEnableStep("backup");
+      await refetch();
       notifySuccess(t("settings.profile.security.twoFactor.enabled"));
     } finally {
       setPending(false);

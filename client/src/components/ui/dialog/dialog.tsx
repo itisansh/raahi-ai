@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn, VISUAL_VIEWPORT_FIXED_CLASS } from "@/lib";
+import { useScrollFocusedIntoView } from "../use-scroll-focused-into-view";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -103,24 +104,7 @@ export function DialogPanel({
   children,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>): React.ReactElement {
-  const ref = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-
-    const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement) || !root.contains(target)) return;
-      // Wait one frame so --vv-* / layout have applied after focus.
-      requestAnimationFrame(() => {
-        target.scrollIntoView({ block: "nearest", inline: "nearest" });
-      });
-    };
-
-    root.addEventListener("focusin", onFocusIn);
-    return () => root.removeEventListener("focusin", onFocusIn);
-  }, []);
+  const ref = useScrollFocusedIntoView<HTMLDivElement>();
 
   return (
     <div

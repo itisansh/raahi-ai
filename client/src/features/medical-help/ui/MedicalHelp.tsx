@@ -8,6 +8,9 @@ import { EmergencyContactLinks } from "./EmergencyContacts";
 import { medicalCopy as copy } from "../model/copy";
 import { requestMedicalLocation, type MedicalResult } from "../model/location";
 type Stop = { id: string; name: string; lat: number; lng: number };
+function sanitizeTelHref(phone: string): string {
+  return phone.replace(/[^\d+\-() ]/g, "");
+}
 export function MedicalHelp({ tripId, stops, selectedStopId }: { tripId: string; stops: Stop[]; selectedStopId?: string | null }) {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
@@ -60,7 +63,7 @@ function MedicalSearch({ tripId, stops, selectedStopId }: { tripId: string; stop
       <p>{data.location.label} · {data.location.lat}, {data.location.lng}</p>
       <GeoAttribution source={data.source} /><p><a className="underline" href={data.sourceUrl} target="_blank" rel="noreferrer">{copy.source}: {data.source}</a> · {copy.checked}: {new Date(data.checkedAt).toLocaleString()}</p><p className="text-xs">{copy.cached}</p>
       {data.status !== "listings" && <p role="status">{data.status === "empty" ? copy.empty : data.status === "location_unavailable" ? copy.invalidLocation : copy.unavailable}</p>}
-      <ul className="flex flex-col gap-3">{data.places.map(p => <li key={p.id} className="border-t border-border pt-2"><strong>{p.name}</strong><p>{copy[category]} · {p.distanceMeters} m</p><p>{p.address}</p>{p.publishedHours.length > 0 && <p>{copy.hours}: {p.publishedHours.join("; ")}</p>}<div className="flex flex-wrap gap-3">{p.phone ? <a className="underline" href={`tel:${p.phone}`}>{copy.phone}: {p.phone}</a> : <span>{copy.noPhone}</span>}<a className="underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}>{copy.directions}</a></div></li>)}</ul>
+      <ul className="flex flex-col gap-3">{data.places.map(p => { const tel = p.phone ? sanitizeTelHref(p.phone) : ""; return <li key={p.id} className="border-t border-border pt-2"><strong>{p.name}</strong><p>{copy[category]} · {p.distanceMeters} m</p><p>{p.address}</p>{p.publishedHours.length > 0 && <p>{copy.hours}: {p.publishedHours.join("; ")}</p>}<div className="flex flex-wrap gap-3">{tel ? <a className="underline" href={`tel:${tel}`}>{copy.phone}: {p.phone}</a> : <span>{copy.noPhone}</span>}<a className="underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}>{copy.directions}</a></div></li>; })}</ul>
     </>}
     {location && <a className="underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${category} near ${location.lat},${location.lng}`)}`}>{copy.map}</a>}
   </div>;

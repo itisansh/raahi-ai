@@ -8,7 +8,3 @@ const MAP_STYLE_URLS: Record<MapTheme, string> = {
 export function mapStyleUrlForTheme(theme: MapTheme): string {
   return MAP_STYLE_URLS[theme];
 }
-
-export function routeCasingColorForTheme(theme: MapTheme): string {
-  return theme === "dark" ? "#050505" : "#ffffff";
-}

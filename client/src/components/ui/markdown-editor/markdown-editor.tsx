@@ -2,10 +2,7 @@ import { useEffect, useRef, type ClipboardEvent } from "react";
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { cn } from "@/lib";
-import {
-  NoteImageUploadError,
-  assertNoteImageFile,
-} from "./image-upload";
+import { assertNoteImageFile } from "./image-upload";
 import "./markdown-editor.css";
 
 export interface MarkdownEditorProps {
@@ -143,9 +140,7 @@ function MarkdownEditorInner({
               return await onUploadImageRef.current(file);
             } catch (error) {
               onImageErrorRef.current?.(error);
-              throw error instanceof NoteImageUploadError
-                ? error
-                : new NoteImageUploadError("note_image_too_large");
+              throw error;
             }
           },
         },
