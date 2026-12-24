@@ -54,3 +54,135 @@ it("allows only one primary probe while other requests use fallback", async () =
   await routed(input()); expect(primaryCalls).toBe(2);
   release(Response.json({ ok: true })); await probe;
 });
+
+it("downgrades json_schema to json_object and preserves schema instructions for free OpenRouter models", async () => {
+  const schema = {
+    type: "object",
+    properties: { origin: { type: "string" } },
+    required: ["origin"],
+  };
+  const schemaInput = () =>
+    new Request("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer primary-test-key", "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini-2.5-flash",
+        messages: [
+          { role: "system", content: "Extract travel intent." },
+          { role: "user", content: "Delhi to Goa" },
+        ],
+        response_format: { type: "json_schema", json_schema: { name: "intent", schema } },
+      }),
+    });
+
+  const calls: Request[] = [];
+  const transport = vi.fn<typeof fetch>(async (url, options) => {
+    const req = new Request(url, options);
+    calls.push(req);
+    return calls.length === 1
+      ? new Response("limit", { status: 429 })
+      : Response.json({ ok: true });
+  });
+  const routed = createRateLimitFallbackFetch(
+    { apiKey: "fallback-test-key", model: "meta-llama/llama-3.3-70b-instruct:free", cooldownMs: 60000 },
+    transport,
+  );
+  expect((await routed(schemaInput())).status).toBe(200);
+  const body = (await calls[1]!.json()) as {
+    model: string;
+    response_format: { type: string };
+    messages: Array<{ role: string; content: string }>;
+  };
+  expect(body.model).toBe("meta-llama/llama-3.3-70b-instruct:free");
+  expect(body.response_format).toEqual({ type: "json_object" });
+  expect(body.messages[0]?.role).toBe("system");
+  expect(body.messages[0]?.content).toContain("Extract travel intent.");
+  expect(body.messages[0]?.content).toContain('"origin"');
+});
+
+it("keeps json_schema untouched when fallback model is not a free OpenRouter route", async () => {
+  const schemaInput = () =>
+    new Request("https://primary.example/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer primary-test-key", "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini",
+        messages: [{ role: "user", content: "Delhi to Goa" }],
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "intent", schema: { type: "object" } },
+        },
+      }),
+    });
+  const calls: Request[] = [];
+  const transport = vi.fn<typeof fetch>(async (url, options) => {
+    const req = new Request(url, options);
+    calls.push(req);
+    return calls.length === 1
+      ? new Response("limit", { status: 429 })
+      : Response.json({ ok: true });
+  });
+  const routed = createRateLimitFallbackFetch(
+    { apiKey: "fallback-test-key", model: "openai/gpt-4o-mini", cooldownMs: 60000 },
+    transport,
+  );
+  expect((await routed(schemaInput())).status).toBe(200);
+  const body = (await calls[1]!.json()) as { response_format: { type: string } };
+  expect(body.response_format.type).toBe("json_schema");
+});
+
+it("logs the resolved OpenRouter fallback model from a JSON response without consuming the caller body", async () => {
+  const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const calls: Request[] = [];
+    const transport = vi.fn<typeof fetch>(async (url, options) => {
+      calls.push(new Request(url, options));
+      return calls.length === 1
+        ? new Response("limit", { status: 429 })
+        : Response.json({ id: "gen-1", model: "nvidia/nemotron-3.5-super-vl:free", choices: [] });
+    });
+    const routed = createRateLimitFallbackFetch(config, transport);
+    const response = await routed(input());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      id: "gen-1",
+      model: "nvidia/nemotron-3.5-super-vl:free",
+      choices: [],
+    });
+    await vi.waitFor(() => {
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+    });
+    const logged = JSON.parse(String(infoSpy.mock.calls[0]?.[0])) as Record<string, unknown>;
+    expect(logged).toMatchObject({
+      level: "info",
+      event: "ai.fallback.openrouter_model",
+      configuredModel: "openrouter/free",
+      resolvedModel: "nvidia/nemotron-3.5-super-vl:free",
+    });
+  } finally {
+    infoSpy.mockRestore();
+  }
+});
+
+it("skips fallback model body cloning for streaming SSE responses", async () => {
+  const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    let calls = 0;
+    const sse = new Response('data: {"model":"should-not-log"}\n\n', {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+    const cloneSpy = vi.spyOn(sse, "clone");
+    const transport = vi.fn<typeof fetch>(async () => {
+      calls += 1;
+      return calls === 1 ? new Response("limit", { status: 429 }) : sse;
+    });
+    const response = await createRateLimitFallbackFetch(config, transport)(input());
+    expect(response.status).toBe(200);
+    expect(cloneSpy).not.toHaveBeenCalled();
+    expect(infoSpy).not.toHaveBeenCalled();
+    expect(await response.text()).toContain("should-not-log");
+  } finally {
+    infoSpy.mockRestore();
+  }
+});

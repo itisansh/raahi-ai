@@ -41,7 +41,14 @@ export class PlanningService {
       throw new PlanningError("planning_unavailable");
     }
     progress?.onStage?.("understanding");
-    const extracted = tripIntentSchema.safeParse(await (progress ? this.model.extract(request.prompt, context, progress) : this.model.extract(request.prompt, context)));
+    const history = request.history?.length ? request.history : undefined;
+    const extracted = tripIntentSchema.safeParse(
+      await (history
+        ? this.model.extract(request.prompt, context, progress, history)
+        : progress
+          ? this.model.extract(request.prompt, context, progress)
+          : this.model.extract(request.prompt, context)),
+    );
     if (!extracted.success) throw new PlanningError("planning_invalid_output");
     progress?.signal.throwIfAborted();
     const intent = withTripContext(extracted.data, context);
@@ -54,7 +61,13 @@ export class PlanningService {
     }
     const budget = rupeesToPaise(intent.budgetRupees!);
     progress?.onStage?.("drafting");
-    const parsed = candidateSchema.safeParse(await (progress ? this.model.propose(intent, context, progress) : this.model.propose(intent, context)));
+    const parsed = candidateSchema.safeParse(
+      await (history
+        ? this.model.propose(intent, context, progress, history)
+        : progress
+          ? this.model.propose(intent, context, progress)
+          : this.model.propose(intent, context)),
+    );
     if (!parsed.success) throw new PlanningError("planning_invalid_output");
     progress?.signal.throwIfAborted();
     const candidate = parsed.data;

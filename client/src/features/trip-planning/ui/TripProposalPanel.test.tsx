@@ -6,7 +6,6 @@ import { TripProposalPanel } from "./TripProposalPanel";
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), play: vi.fn(), stop: vi.fn(), resume: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: mocks.fetch, ApiError: class extends Error {} }));
-vi.mock("@/lib/router", () => ({ useRouter: () => ({ navigate: vi.fn() }) }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
 vi.mock("@/features/spoken-summary", () => ({ useReplySpeech: () => ({ state: "idle", play: mocks.play, stop: mocks.stop, resume: mocks.resume }) }));
 vi.mock("@/features/voice-input", () => ({ VoiceInput: ({ onUse, onStart, onSend }: { onUse: (text: string) => void; onStart: () => void; onSend: (text: string) => void }) => <><button onClick={() => { onStart(); onUse("Two friends from Jaipur for three days"); }}>Test microphone</button><button onClick={() => onSend("Two friends from Jaipur for three days")}>Send finalized voice</button></> }));
@@ -53,7 +52,29 @@ it("honors voice off while a model request is pending and preserves conversation
   expect(mocks.play).not.toHaveBeenCalled(); expect(localStorage.getItem("raahi:spoken-replies")).toBe("off");
   mocks.fetch.mockResolvedValue({ ...response, proposalId: "reply-2" });
   await type("Two people, 7000 rupees each"); await click("Send trip request");
-  expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body).prompt).toBe("Plan three days from Jaipur\n\nTwo people, 7000 rupees each");
+  expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body)).toEqual({
+    prompt: "Two people, 7000 rupees each",
+    history: [
+      { role: "user", text: "Plan three days from Jaipur" },
+      { role: "assistant", text: "What is your budget?" },
+    ],
+  });
+});
+
+it("caps structured history to the last 6 turns while keeping both traveller and Raahi replies", async () => {
+  await render();
+  for (let i = 1; i <= 8; i++) {
+    mocks.fetch.mockResolvedValueOnce({ ...response, proposalId: `reply-${i}`, reply: { text: `Raahi reply ${i}`, language: "en" } });
+    await type(`User turn ${i}`);
+    await click("Send trip request");
+  }
+  const body = JSON.parse(mocks.fetch.mock.calls[7]![1].body);
+  expect(body.prompt).toBe("User turn 8");
+  expect(body.history).toHaveLength(12);
+  expect(body.history[0]).toEqual({ role: "user", text: "User turn 2" });
+  expect(body.history[1]).toEqual({ role: "assistant", text: "Raahi reply 2" });
+  expect(body.history[10]).toEqual({ role: "user", text: "User turn 7" });
+  expect(body.history[11]).toEqual({ role: "assistant", text: "Raahi reply 7" });
 });
 it("keeps the draft and ignores a late response after cancellation", async () => {
   let finish!: (value: unknown) => void;

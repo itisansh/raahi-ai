@@ -122,6 +122,16 @@ export interface TripSnapshot {
   expenses: ExpenseSnapshot[];
 }
 
+/** Structured traveller preferences persisted on trip intake so choices survive across sessions. */
+export interface TripPreferences {
+  pace?: string;
+  dietary?: string;
+  mustInclude?: string[];
+  avoid?: string[];
+  budgetStrict?: boolean;
+  transportPreference?: string;
+}
+
 /** Optional create-wizard answers persisted on the trip. Omitted fields mean TBD. */
 export interface TripIntake {
   budgetForecast?: { groupBudgetPaise: number; otherFuturePaise: number; bufferPaise: number; costs: Record<string, number> };
@@ -138,6 +148,7 @@ export interface TripIntake {
   budgetAmount?: number;
   budgetCurrency?: string;
   partySize?: number;
+  preferences?: TripPreferences;
 }
 
 export interface Balance {

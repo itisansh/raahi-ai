@@ -1,6 +1,62 @@
+import { logger } from "../observability";
+
 /** Compatible-provider failover occurs before a response stream starts, so partial
  * replies and already emitted tool calls are never replayed on another model. */
 export interface FreeFallbackConfig { apiKey: string; model: string; cooldownMs: number; }
+
+function logFallbackModel(response: Response, configuredModel: string): void {
+  if (!response.ok) return;
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) return;
+  void response
+    .clone()
+    .json()
+    .then((payload: unknown) => {
+      const resolvedModel =
+        payload && typeof payload === "object" && typeof (payload as { model?: unknown }).model === "string"
+          ? (payload as { model: string }).model
+          : null;
+      if (!resolvedModel) return;
+      logger.info("ai.fallback.openrouter_model", {
+        configuredModel,
+        resolvedModel,
+      });
+    })
+    .catch(() => {
+      // Best-effort observability; never affect the caller's response.
+    });
+}
+
+function isFreeOpenRouterModel(model: string): boolean {
+  return model === "openrouter/free" || model.endsWith(":free");
+}
+
+function adaptFallbackBody(body: Record<string, unknown>, model: string): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...body, model };
+  const responseFormat = body.response_format as
+    | { type?: unknown; json_schema?: { schema?: unknown } }
+    | undefined;
+  if (!isFreeOpenRouterModel(model) || responseFormat?.type !== "json_schema") {
+    return next;
+  }
+  next.response_format = { type: "json_object" };
+  const schema = responseFormat.json_schema?.schema;
+  if (schema && Array.isArray(body.messages)) {
+    const schemaInstruction = `Respond with valid JSON matching this schema:\n${JSON.stringify(schema)}`;
+    const messages = body.messages.map((msg) =>
+      msg && typeof msg === "object" ? { ...(msg as Record<string, unknown>) } : msg,
+    );
+    const first = messages[0] as Record<string, unknown> | undefined;
+    if (first && first.role === "system" && typeof first.content === "string") {
+      first.content = `${first.content}\n\n${schemaInstruction}`;
+    } else {
+      messages.unshift({ role: "system", content: schemaInstruction });
+    }
+    next.messages = messages;
+  }
+  return next;
+}
+
 export function createRateLimitFallbackFetch(config: FreeFallbackConfig, request: typeof fetch = fetch, now = Date.now): typeof fetch {
   let retryPrimaryAt = 0;
   let probing = false;
@@ -8,9 +64,11 @@ export function createRateLimitFallbackFetch(config: FreeFallbackConfig, request
     const original = new Request(input, init);
     const body = JSON.parse(await original.text()) as Record<string, unknown>;
     const headers = new Headers({ "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` });
-    return request("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST", headers, body: JSON.stringify({ ...body, model: config.model }), signal: original.signal,
+    const response = await request("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST", headers, body: JSON.stringify(adaptFallbackBody(body, config.model)), signal: original.signal,
     });
+    logFallbackModel(response, config.model);
+    return response;
   };
   return async (input, init) => {
     if (init?.signal?.aborted) throw init.signal.reason;

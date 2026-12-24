@@ -133,4 +133,41 @@ describe("agent json-render history", () => {
       ),
     ).toHaveLength(3);
   });
+
+  it("skips reading binary files from storage when includeFiles is false", async () => {
+    let readCalls = 0;
+    const trackingStorage: FileStorage = {
+      write: async () => {},
+      read: async () => {
+        readCalls += 1;
+        return null;
+      },
+      delete: async () => {},
+      getPublicUrl: (path) => path,
+    };
+    const history = [
+      message("user-file-only", "user", [
+        {
+          type: "file",
+          mediaType: "image/png",
+          url: "/api/uploads/trips/ns/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.png",
+          filename: "ticket.png",
+        },
+      ]),
+    ];
+
+    const modelMessages = await toModelMessages(
+      history,
+      () => "Alice",
+      trackingStorage,
+      tripId,
+      null,
+      { includeFiles: false },
+    );
+
+    expect(readCalls).toBe(0);
+    expect(modelMessages).toEqual([
+      { role: "user", content: "[Alice] (attachment)" },
+    ]);
+  });
 });

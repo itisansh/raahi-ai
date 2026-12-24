@@ -76,3 +76,24 @@ it("conserves paise and validates custom shares exactly", async () => {
   expect(budget.settlements.map(s => s.amount)).toEqual([0.33, 0.33]);
   expect(budget.balances.map(b => b.net)).toEqual([0.66, -0.33, -0.33]);
 });
+
+it("requests deterministic temperature 0 from the expense AI adapter", async () => {
+  const { AiSdkExpenseModel } = await import("../src/integrations/ai/expense-model.ai-sdk");
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({
+    id: "expense-test", object: "chat.completion", created: 1, model: "fixture-model",
+    choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(extracted) }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  }), { headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const model = new AiSdkExpenseModel({
+      provider: "openai", model: "fixture-model", baseUrl: "https://model.example.test/v1",
+      apiKey: "private-test-key", proactiveThreshold: 0.7, maxToolSteps: 16, telemetryRecordContent: false,
+    });
+    await expect(model.extract("I paid 600 rupees for lunch for four people")).resolves.toEqual(extracted);
+    const body = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.temperature).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

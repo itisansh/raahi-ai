@@ -31,6 +31,14 @@ import {
   textFromMessageParts,
 } from "@raahi/observability-contract";
 
+function isAllowedAgentImageSrc(src: unknown): src is string {
+  return (
+    typeof src === "string" &&
+    src.startsWith("/api/uploads/") &&
+    !src.includes("..")
+  );
+}
+
 /** AI SDK UI recommends Streamdown for incomplete streaming Markdown. */
 function AgentMarkdown({
   text,
@@ -61,6 +69,17 @@ function AgentMarkdown({
             >
               {children}
             </a>
+          );
+        },
+        img: ({ src, alt, ref, ...props }) => {
+          if (!isAllowedAgentImageSrc(src)) return null;
+          return (
+            <img
+              {...props}
+              ref={typeof ref === "string" ? undefined : ref}
+              src={src}
+              alt={alt ?? ""}
+            />
           );
         },
       }}

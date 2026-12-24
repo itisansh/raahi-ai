@@ -8,9 +8,27 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 });
 
+export const MAX_PLANNING_HISTORY_ENTRIES = 12;
+export const MAX_PLANNING_HISTORY_ENTRY_CHARS = 1000;
+export const MAX_PLANNING_HISTORY_TOTAL_CHARS = 6000;
+
+export const planningHistoryEntrySchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  text: z.string().trim().min(1).max(MAX_PLANNING_HISTORY_ENTRY_CHARS),
+}).strict();
+export type PlanningHistoryEntry = z.infer<typeof planningHistoryEntrySchema>;
+
 export const planningRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(4000),
   tripId: z.string().trim().min(1).max(120).optional(),
+  history: z
+    .array(planningHistoryEntrySchema)
+    .max(MAX_PLANNING_HISTORY_ENTRIES)
+    .refine(
+      (entries) => entries.reduce((sum, entry) => sum + entry.text.length, 0) <= MAX_PLANNING_HISTORY_TOTAL_CHARS,
+      { message: "History is too long" },
+    )
+    .optional(),
 }).strict();
 
 /** Null is deliberate: the model must not fill missing user constraints. */
@@ -85,8 +103,8 @@ export interface PlanningProgress {
 }
 
 export interface PlanningModel {
-  extract(prompt: string, context: PlanningContext | null, progress?: PlanningProgress): Promise<unknown>;
-  propose(intent: TripIntent, context: PlanningContext | null, progress?: PlanningProgress): Promise<unknown>;
+  extract(prompt: string, context: PlanningContext | null, progress?: PlanningProgress, history?: PlanningHistoryEntry[]): Promise<unknown>;
+  propose(intent: TripIntent, context: PlanningContext | null, progress?: PlanningProgress, history?: PlanningHistoryEntry[]): Promise<unknown>;
 }
 
 export const requiredIntentFields = ["origin", "partySize", "dayCount", "budgetRupees", "budgetBasis", "currency"] as const;

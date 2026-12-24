@@ -73,12 +73,18 @@ export type Defer = (task: Promise<void>) => void;
 export interface AgentServiceOptions {
   /** Minimum model confidence before a proactive suggestion is created. */
   proactiveThreshold: number;
+  /** Cooldown in ms between proactive evaluateOperation calls per trip. Defaults to 45s. */
+  operationEvalCooldownMs?: number;
+  /** Optional clock override for deterministic cooldown tests. */
+  now?: () => number;
 }
 
 const HISTORY_LIMIT = 200;
 const CHAT_CONTEXT_LIMIT = 50;
 /** Status changes stay in the polling window this long so clients can retire toasts. */
 const SUGGESTION_UPDATE_WINDOW_MS = 10 * 60 * 1000;
+const OPERATION_EVAL_COOLDOWN_MS = 45_000;
+const OPERATION_EVAL_COOLDOWN_CAPACITY = 10_000;
 
 function newId(prefix: string): string {
   return `${prefix}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -145,6 +151,9 @@ export function assistantPartsHaveContent(parts: AgentMessage["parts"]): boolean
 /** Use cases for the shared per-trip agent session: chat, operation-triggered
  * evaluation, and suggestion lifecycle. Wired only when AI is configured. */
 export class AgentService {
+  private readonly evaluationCooldowns = new Map<string, number>();
+  private lastEvaluationSweep = 0;
+
   constructor(
     private tripRepo: TripRepository,
     private sessionRepo: AgentSessionRepository,
@@ -154,6 +163,31 @@ export class AgentService {
     private tripChangePublisher: TripChangePublisher | null = null,
     private observability: Observability = noopObservability,
   ) {}
+
+  private tryAcquireEvaluationSlot(tripId: string): boolean {
+    const cooldownMs =
+      this.options.operationEvalCooldownMs ?? OPERATION_EVAL_COOLDOWN_MS;
+    if (cooldownMs <= 0) return true;
+    const now = (this.options.now ?? Date.now)();
+    if (
+      this.evaluationCooldowns.size >= OPERATION_EVAL_COOLDOWN_CAPACITY ||
+      now - this.lastEvaluationSweep >= cooldownMs
+    ) {
+      for (const [id, expiresAt] of this.evaluationCooldowns) {
+        if (expiresAt <= now) this.evaluationCooldowns.delete(id);
+      }
+      this.lastEvaluationSweep = now;
+    }
+    const expiresAt = this.evaluationCooldowns.get(tripId);
+    if (expiresAt !== undefined && expiresAt > now) {
+      return false;
+    }
+    if (this.evaluationCooldowns.size >= OPERATION_EVAL_COOLDOWN_CAPACITY) {
+      return false;
+    }
+    this.evaluationCooldowns.set(tripId, now + cooldownMs);
+    return true;
+  }
 
   private async load(tripId: string): Promise<Trip> {
     return this.observability.startSpan("raahi.agent.load_trip", { tripId }, async () => {
@@ -483,6 +517,14 @@ export class AgentService {
       actorUserId: event.actorUserId,
       source: "operation",
     }, executionContext);
+    if (!this.tryAcquireEvaluationSlot(event.tripId)) {
+      this.observability.logger.debug("agent.operation_evaluation_cooldown", {
+        tripId: event.tripId,
+        turnId: executionContext.turnId,
+        operationKind: event.operation,
+      });
+      return;
+    }
     defer(
       this.evaluateOperation(
         trip,

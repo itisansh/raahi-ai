@@ -14,6 +14,31 @@ import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/config";
 
 type Turn = { id: string; request: string; result: PlanningResult };
+type HistoryEntry = { role: "user" | "assistant"; text: string };
+
+const MAX_HISTORY_ENTRIES = 12;
+const MAX_HISTORY_ENTRY_CHARS = 1000;
+const MAX_HISTORY_TOTAL_CHARS = 6000;
+
+function buildHistory(turns: Turn[]): HistoryEntry[] {
+  const candidates = turns
+    .flatMap((turn): HistoryEntry[] => [
+      { role: "user", text: turn.request.trim().slice(0, MAX_HISTORY_ENTRY_CHARS) },
+      { role: "assistant", text: turn.result.reply.text.trim().slice(0, MAX_HISTORY_ENTRY_CHARS) },
+    ])
+    .filter((entry) => entry.text.length > 0)
+    .slice(-MAX_HISTORY_ENTRIES);
+
+  const bounded: HistoryEntry[] = [];
+  let total = 0;
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const entry = candidates[i]!;
+    if (total + entry.text.length > MAX_HISTORY_TOTAL_CHARS) break;
+    bounded.push(entry);
+    total += entry.text.length;
+  }
+  return bounded.reverse();
+}
 
 export function TripProposalPanel({ tripId, onSaved }: { tripId?: string; onSaved: (id: string) => void }) {
   const queryClient = useQueryClient();
@@ -36,8 +61,8 @@ export function TripProposalPanel({ tripId, onSaved }: { tripId?: string; onSave
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const speech = useReplySpeech();
   const result = turns.at(-1)?.result;
-  const requestText = [...turns.map(turn => turn.request), draft.trim()].join("\n\n");
-  const canSend = !!draft.trim() && requestText.length <= 4000 && !busy && !saving && !recording;
+  const requestText = draft.trim();
+  const canSend = !!requestText && requestText.length <= 4000 && !busy && !saving && !recording;
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   const toggleVoice = () => {
     const enabled = !voiceEnabled;
@@ -49,8 +74,8 @@ export function TripProposalPanel({ tripId, onSaved }: { tripId?: string; onSave
   const cancel = () => { active.current?.abort(); active.current = null; setBusy(false); setStreamedReply(""); setPendingRequest(""); speech.stop(); };
   const generate = async (voiceText?: string) => {
     const submitted = voiceText ? [draft.trim(), voiceText.trim()].filter(Boolean).join(" ") : draft.trim();
-    const prompt = [...turns.map(turn => turn.request), submitted].join("\n\n");
-    if (!submitted || prompt.length > 4000 || busy || saving || (!voiceText && recording) || active.current) {
+    const history = buildHistory(turns);
+    if (!submitted || submitted.length > 4000 || busy || saving || (!voiceText && recording) || active.current) {
       if (voiceText) setDraft(submitted);
       return;
     }
@@ -62,7 +87,13 @@ export function TripProposalPanel({ tripId, onSaved }: { tripId?: string; onSave
     const timeout = setTimeout(() => controller.abort(), 180_000);
     try {
       const next = await apiFetch<PlanningResult>("/api/planning/preview", {
-        method: "POST", body: JSON.stringify({ prompt, ...(tripId ? { tripId } : {}) }), signal: controller.signal,
+        method: "POST",
+        body: JSON.stringify({
+          prompt: submitted,
+          ...(history.length ? { history } : {}),
+          ...(tripId ? { tripId } : {}),
+        }),
+        signal: controller.signal,
       }, text => { if (active.current === controller) setStreamedReply(text); }, nextStage => {
         if (active.current === controller && copy.stages[nextStage]) setStage(nextStage);
       });
