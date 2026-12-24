@@ -91,13 +91,51 @@ it("downgrades json_schema to json_object and preserves schema instructions for 
   const body = (await calls[1]!.json()) as {
     model: string;
     response_format: { type: string };
+    reasoning?: { enabled: boolean };
     messages: Array<{ role: string; content: string }>;
   };
   expect(body.model).toBe("meta-llama/llama-3.3-70b-instruct:free");
   expect(body.response_format).toEqual({ type: "json_object" });
+  expect(body.reasoning).toEqual({ enabled: false });
   expect(body.messages[0]?.role).toBe("system");
   expect(body.messages[0]?.content).toContain("Extract travel intent.");
   expect(body.messages[0]?.content).toContain('"origin"');
+});
+
+it("disables reasoning when forwarding json_object response_format and leaves normal chat untouched", async () => {
+  const jsonInput = () =>
+    new Request("https://primary.example/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer primary-test-key", "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gemini",
+        messages: [{ role: "user", content: "Extract intent" }],
+        response_format: { type: "json_object" },
+      }),
+    });
+  const calls: Request[] = [];
+  const transport = vi.fn<typeof fetch>(async (url, options) => {
+    const req = new Request(url, options);
+    calls.push(req);
+    return calls.length === 1
+      ? new Response("limit", { status: 429 })
+      : Response.json({ ok: true });
+  });
+  const routed = createRateLimitFallbackFetch(
+    { apiKey: "fallback-test-key", model: "google/gemma-4-26b-a4b-it:free", cooldownMs: 60000 },
+    transport,
+  );
+  expect((await routed(jsonInput())).status).toBe(200);
+  const jsonBody = (await calls[1]!.json()) as {
+    response_format: { type: string };
+    reasoning?: { enabled: boolean };
+  };
+  expect(jsonBody.response_format).toEqual({ type: "json_object" });
+  expect(jsonBody.reasoning).toEqual({ enabled: false });
+
+  expect((await routed(input())).status).toBe(200);
+  const chatBody = (await calls[2]!.json()) as { reasoning?: { enabled: boolean } };
+  expect(chatBody.reasoning).toBeUndefined();
 });
 
 it("keeps json_schema untouched when fallback model is not a free OpenRouter route", async () => {

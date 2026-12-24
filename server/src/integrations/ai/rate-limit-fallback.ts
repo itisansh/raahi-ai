@@ -33,6 +33,11 @@ function isFreeOpenRouterModel(model: string): boolean {
 
 function adaptFallbackBody(body: Record<string, unknown>, model: string): Record<string, unknown> {
   const next: Record<string, unknown> = { ...body, model };
+  if (body.response_format != null) {
+    // Disable reasoning on OpenRouter structured/JSON fallback calls so free
+    // thinking models do not exhaust maxOutputTokens before emitting JSON.
+    next.reasoning = { enabled: false };
+  }
   const responseFormat = body.response_format as
     | { type?: unknown; json_schema?: { schema?: unknown } }
     | undefined;
