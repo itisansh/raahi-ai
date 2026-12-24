@@ -4,7 +4,8 @@ import { createMongoModels } from "./models";
 /** One owned connection; no global Mongoose state or automatic index deletion. */
 export async function connectMongo(uri: string) {
   if (!/^mongodb(?:\+srv)?:\/\//.test(uri)) throw new Error("MONGO_URI must be a MongoDB connection string");
-  const connection = mongoose.createConnection(uri, { maxPoolSize: 10, timeoutMS: 30_000, serverSelectionTimeoutMS: 10_000, autoIndex: false, autoCreate: false });
+  // Use socketTimeoutMS (not CSOT timeoutMS): mongodb@7.7.0 rejects insertMany/bulkWrite inside withTransaction when timeoutMS is set.
+  const connection = mongoose.createConnection(uri, { maxPoolSize: 10, socketTimeoutMS: 30_000, serverSelectionTimeoutMS: 10_000, autoIndex: false, autoCreate: false });
   try {
     await connection.asPromise();
     const hello = await connection.db!.admin().command({ hello: 1 });

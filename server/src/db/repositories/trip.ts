@@ -37,17 +37,69 @@ export class MongoTripRepository implements TripRepository {
   async findSummaries(userId: string): Promise<TripSummary[]> {
     return this.transaction(async session => {
       const m = this.db.models;
-      const real = await m.members.find({ userId: { $type: "string" } }).session(session).lean();
-      const own = real.filter(member => member.userId === userId).map(member => member.tripId);
-      const rows = await m.trips.find({ $or: [{ id: { $in: own } }, { id: { $nin: real.map(member => member.tripId) } }] }).sort({ createdAt: -1 }).session(session).lean();
-      const summaries: TripSummary[] = [];
-      for (const row of rows) {
-        const s = (await new MongoTripRepository(this.db, session).findById(row.id))!.toSnapshot();
-        const members = [...s.members].sort((a, b) => Number(b.id === s.ownerId) - Number(a.id === s.ownerId));
-        const located = s.stops.find(stop => !stop.transit);
-        summaries.push({ id: s.id, title: s.title, startLabel: s.startDate, endLabel: s.endDate, status: s.status, currency: s.currency, coverColor: row.coverColor, coverUrl: s.coverUrl, memberCount: members.length, stopCount: s.stops.length, createdAt: row.createdAt.toISOString(), creatorName: members[0]?.name ?? "", members: members.map(({ id, name, initials, avatarBg, avatarFg, image, isCurrentUser }) => ({ id, name, initials, avatarBg, avatarFg, image, isCurrentUser })), location: located ? { lat: located.lat, lng: located.lng } : null });
+      const tripIds = await m.members.distinct("tripId", { userId }).session(session);
+      if (tripIds.length === 0) return [];
+      const rows = await m.trips.find({ id: { $in: tripIds } }).sort({ createdAt: -1 }).session(session).lean();
+      if (rows.length === 0) return [];
+      const memberRows = await m.members
+        .find(
+          { tripId: { $in: tripIds } },
+          { _id: 0, tripId: 1, id: 1, name: 1, initials: 1, avatarBg: 1, avatarFg: 1, image: 1, isCurrentUser: 1 },
+        )
+        .sort({ order: 1 })
+        .session(session)
+        .lean();
+      const stopRows = await m.stops
+        .find(
+          { tripId: { $in: tripIds } },
+          { _id: 0, tripId: 1, transit: 1, lat: 1, lng: 1 },
+        )
+        .sort({ order: 1 })
+        .session(session)
+        .lean();
+      const membersByTrip = new Map<string, typeof memberRows>();
+      for (const member of memberRows) {
+        const list = membersByTrip.get(member.tripId);
+        if (list) list.push(member);
+        else membersByTrip.set(member.tripId, [member]);
       }
-      return summaries;
+      const stopCounts = new Map<string, number>();
+      const locatedByTrip = new Map<string, { lat: number; lng: number }>();
+      for (const stop of stopRows) {
+        stopCounts.set(stop.tripId, (stopCounts.get(stop.tripId) ?? 0) + 1);
+        if (!stop.transit && !locatedByTrip.has(stop.tripId)) {
+          locatedByTrip.set(stop.tripId, { lat: stop.lat, lng: stop.lng });
+        }
+      }
+      return rows.map(row => {
+        const members = [...(membersByTrip.get(row.id) ?? [])].sort(
+          (a, b) => Number(b.id === row.ownerId) - Number(a.id === row.ownerId),
+        );
+        return {
+          id: row.id,
+          title: row.title,
+          startLabel: row.startDate,
+          endLabel: row.endDate,
+          status: row.status,
+          currency: row.currency,
+          coverColor: row.coverColor,
+          coverUrl: row.coverUrl,
+          memberCount: members.length,
+          stopCount: stopCounts.get(row.id) ?? 0,
+          createdAt: row.createdAt.toISOString(),
+          creatorName: members[0]?.name ?? "",
+          members: members.map(({ id, name, initials, avatarBg, avatarFg, image, isCurrentUser }) => ({
+            id,
+            name,
+            initials,
+            avatarBg,
+            avatarFg,
+            image,
+            isCurrentUser,
+          })),
+          location: locatedByTrip.get(row.id) ?? null,
+        };
+      });
     });
   }
   async create(trip: Trip): Promise<void> {
@@ -55,8 +107,8 @@ export class MongoTripRepository implements TripRepository {
       const { members, days, stops, expenses, ...base } = trip.toSnapshot();
       const m = this.db.models;
       await m.trips.create([{ ...base, coverColor: days[0]?.color ?? "#3f6fc9" }], { session });
-      for (const [order, member] of members.entries()) await m.members.create([{ ...member, tripId: base.id, order }], { session });
-      for (const day of days) await m.days.create([{ ...day, tripId: base.id }], { session });
+      if (members.length > 0) await m.members.insertMany(members.map((member, order) => ({ ...member, tripId: base.id, order })), { session });
+      if (days.length > 0) await m.days.insertMany(days.map(day => ({ ...day, tripId: base.id })), { session });
       await this.writeStops({ ...base, members, days, stops, expenses }, session);
       await this.writeExpenses({ ...base, members, days, stops, expenses }, session);
     });
@@ -107,7 +159,7 @@ export class MongoTripRepository implements TripRepository {
       const s = trip.toSnapshot();
       await this.bump(s.id, session, expectedVersion);
       await this.db.models.days.deleteMany({ tripId: s.id }, { session });
-      for (const day of s.days) await this.db.models.days.create([{ ...day, tripId: s.id }], { session });
+      if (s.days.length > 0) await this.db.models.days.insertMany(s.days.map(day => ({ ...day, tripId: s.id })), { session });
       await this.writeStops(s, session);
     });
   }
@@ -134,6 +186,7 @@ export class MongoTripRepository implements TripRepository {
     });
   }
   async removeStops(tripId: string, ids: string[], session: ClientSession) {
+    if (ids.length === 0) return;
     const m = this.db.models;
     await m.reservations.updateMany({ tripId, stopId: { $in: ids } }, { $set: { stopId: null } }, { session, runValidators: true });
     await m.votes.deleteMany({ tripId, stopId: { $in: ids } }, { session });
@@ -142,16 +195,33 @@ export class MongoTripRepository implements TripRepository {
   }
   private async writeStops(s: TripSnapshot, session: ClientSession) {
     const m = this.db.models;
-    const removed = await m.stops.find({ tripId: s.id, id: { $nin: s.stops.map(stop => stop.id) } }).session(session).lean();
-    await this.removeStops(s.id, removed.map(stop => stop.id), session);
-    for (const { votes, comments, ...stop } of s.stops) {
-      if (!s.days.some(day => day.number === stop.day)) throw new DomainError("invalid_day", "Stop day does not exist");
-      await m.stops.updateOne({ id: stop.id, tripId: s.id }, { $set: stop }, { session, upsert: true, runValidators: true });
-      await m.votes.deleteMany({ tripId: s.id, stopId: stop.id }, { session });
-      await m.comments.deleteMany({ tripId: s.id, stopId: stop.id }, { session });
-      for (const memberId of votes) await m.votes.create([{ tripId: s.id, stopId: stop.id, memberId }], { session });
-      for (const [order, comment] of comments.entries()) await m.comments.create([{ ...comment, tripId: s.id, stopId: stop.id, order }], { session });
+    const dayNumbers = new Set(s.days.map(day => day.number));
+    for (const stop of s.stops) {
+      if (!dayNumbers.has(stop.day)) throw new DomainError("invalid_day", "Stop day does not exist");
     }
+    const stopIds = s.stops.map(stop => stop.id);
+    const removed = await m.stops.find({ tripId: s.id, id: { $nin: stopIds } }, { _id: 0, id: 1 }).session(session).lean();
+    if (removed.length > 0) await this.removeStops(s.id, removed.map(stop => stop.id), session);
+    if (s.stops.length === 0) return;
+    const stopOps = s.stops.map(stopData => {
+      const { votes, comments, ...stop } = stopData;
+      void votes;
+      void comments;
+      return {
+        updateOne: {
+          filter: { id: stop.id, tripId: s.id },
+          update: { $set: stop, $setOnInsert: { _id: crypto.randomUUID() } },
+          upsert: true,
+        },
+      };
+    });
+    await m.stops.bulkWrite(stopOps, { session, ordered: true, strict: "throw", throwOnValidationError: true });
+    await m.votes.deleteMany({ tripId: s.id, stopId: { $in: stopIds } }, { session });
+    await m.comments.deleteMany({ tripId: s.id, stopId: { $in: stopIds } }, { session });
+    const voteDocs = s.stops.flatMap(stop => stop.votes.map(memberId => ({ tripId: s.id, stopId: stop.id, memberId })));
+    if (voteDocs.length > 0) await m.votes.insertMany(voteDocs, { session });
+    const commentDocs = s.stops.flatMap(stop => stop.comments.map((comment, order) => ({ ...comment, tripId: s.id, stopId: stop.id, order })));
+    if (commentDocs.length > 0) await m.comments.insertMany(commentDocs, { session });
   }
   private async writeExpenses(s: TripSnapshot, session: ClientSession) {
     for (const { amount, ...expense } of s.expenses) {

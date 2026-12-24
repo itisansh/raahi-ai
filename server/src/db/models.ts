@@ -63,10 +63,11 @@ export function createMongoModels(connection: Connection) {
   const proposals = model<ProposalRecord>("planning_proposals", { id: key, ownerId: key, payload: { type: Schema.Types.Mixed, required: true }, contextTripId: nullable, baseRevision: { type: Number, default: null }, expiresAt: { type: Date, required: true }, resultTripId: nullable, approvedAt: { type: Date, default: null }, createdAt: { type: Date, default: Date.now } });
   proposals.schema.index({ id: 1 }, { unique: true });
   proposals.schema.index({ ownerId: 1, createdAt: -1 });
+  proposals.schema.index({ contextTripId: 1, resultTripId: 1, approvedAt: -1 });
+  proposals.schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, partialFilterExpression: { resultTripId: { $type: "null" } } });
   const messages = model<AgentMessage>("agent_messages", { id: key, seq: nonnegative, tripId: key, role: key, parts: [Schema.Types.Mixed], actorUserId: nullable, source: key, tripVersion: nonnegative, createdAt: key });
   messages.schema.index({ id: 1 }, { unique: true });
-  messages.schema.index({ seq: 1 }, { unique: true });
-  messages.schema.index({ tripId: 1, seq: 1 });
+  messages.schema.index({ tripId: 1, seq: 1 }, { unique: true });
   const suggestions = model<AgentSuggestion>("agent_suggestions", { id: key, tripId: key, messageId: nullable, status: { type: String, enum: ["pending", "applied", "stale", "expired"], required: true }, severity: key, confidence: { type: Number, min: 0, max: 1 }, reason: text, suggestionText: text, patch: Schema.Types.Mixed, tripVersion: nonnegative, expiresAt: nullable, appliedBy: nullable, appliedAt: nullable, createdAt: key, updatedAt: key });
   suggestions.schema.index({ id: 1 }, { unique: true });
   suggestions.schema.index({ tripId: 1, status: 1, updatedAt: 1 });

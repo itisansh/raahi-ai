@@ -37,8 +37,7 @@ export interface TripSummary {
 /** Repository port for the Trip aggregate. Implemented in infrastructure. */
 export interface TripRepository {
   mutateExpense?(tripId: string, mutate: (trip: Trip) => void): Promise<Trip>;
-  /** Trips the user may see: ones they are a member of, plus legacy/demo trips
-   * that have no real members yet. */
+  /** Trips where the given user is a member. */
   findSummaries(userId: string): Promise<TripSummary[]>;
   findById(id: string): Promise<Trip | null>;
   /** Persist a brand-new trip (base row + members + days). */

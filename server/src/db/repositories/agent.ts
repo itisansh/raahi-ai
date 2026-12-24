@@ -9,8 +9,13 @@ export class MongoAgentSessionRepository implements AgentSessionRepository {
   async appendMessage(message: NewAgentMessage) {
     return this.db.transaction(async session => {
       if (!await this.db.models.trips.exists({ id: message.tripId }).session(session)) throw new DomainError("trip_not_found", "Trip not found");
-      const counter = await this.db.models.counters.findOneAndUpdate({ name: "agent_messages" }, { $inc: { value: 1 } }, { session, returnDocument: "after", runValidators: true }).lean();
-      if (!counter) throw new Error("Mongo indexes and counters must be initialized before serving traffic");
+      const counterName = `agent_messages:${message.tripId}`;
+      const counter = await this.db.models.counters.findOneAndUpdate(
+        { name: counterName },
+        { $inc: { value: 1 }, $setOnInsert: { _id: crypto.randomUUID() } },
+        { session, upsert: true, returnDocument: "after", runValidators: true },
+      ).lean();
+      if (!counter) throw new Error("Failed to allocate agent message sequence");
       const result = { ...message, seq: counter.value, createdAt: new Date().toISOString() };
       await this.db.models.messages.create([result], { session });
       return result;

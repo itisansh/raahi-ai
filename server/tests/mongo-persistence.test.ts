@@ -53,13 +53,139 @@ describe("Mongo replica-set persistence", () => {
     expect(await migrations.find().sort({ name: 1 }).toArray()).toEqual(before);
     expect((await db.models.trips.collection.indexes()).some(index => index.name === "existing_title_index")).toBe(true);
     await expect(db.models.expenses.create({ id: "invalid", tripId: "t", description: "Bad", payer: "p", amountMinor: 1.5, scale: 100, category: "Food", participants: ["p"], createdOrder: 0 })).rejects.toThrow();
-    expect((await db.models.proposals.collection.indexes()).some(i => i.expireAfterSeconds !== undefined)).toBe(false);
+    const proposalIndexes = await db.models.proposals.collection.indexes();
+    expect(proposalIndexes.some(i => i.key.contextTripId === 1 && i.key.resultTripId === 1 && i.key.approvedAt === -1)).toBe(true);
+    const proposalTtlIndex = proposalIndexes.find(i => i.key.expiresAt === 1 && i.expireAfterSeconds === 0);
+    expect(proposalTtlIndex?.partialFilterExpression).toEqual({ resultTripId: { $type: "null" } });
+    await initializeMongo(db);
+    const proposalTtlAfterRerun = (await db.models.proposals.collection.indexes()).find(i => i.key.expiresAt === 1 && i.expireAfterSeconds === 0);
+    expect(proposalTtlAfterRerun?.partialFilterExpression).toEqual({ resultTripId: { $type: "null" } });
+    const messageIndexes = await db.models.messages.collection.indexes();
+    expect(messageIndexes.some(i => Object.keys(i.key).length === 1 && i.key.seq === 1 && i.unique === true)).toBe(false);
+    expect(messageIndexes.some(i => i.key.tripId === 1 && i.key.seq === 1 && i.unique === true)).toBe(true);
+    const plan = await db.models.proposals.find({ contextTripId: "t1", resultTripId: "t1" }).sort({ approvedAt: -1 }).limit(50).explain("queryPlanner");
+    const planText = JSON.stringify(plan);
+    expect(planText).toContain("IXSCAN");
+    expect(planText).toContain("contextTripId_1_resultTripId_1_approvedAt_-1");
+  });
+  it("migrates legacy agent_messages indexes create-before-drop, upgrades proposal TTL filter, and backfills counters with $max", async () => {
+    const legacy = await connectMongo(replica.getUri("legacy_seq_migration"));
+    try {
+      const msgCol = legacy.models.messages.collection;
+      const proposalCol = legacy.models.proposals.collection;
+      await legacy.models.messages.createCollection();
+      await msgCol.createIndex({ seq: 1 }, { unique: true });
+      await msgCol.createIndex({ tripId: 1, seq: 1 });
+      await legacy.models.proposals.createCollection();
+      await proposalCol.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, partialFilterExpression: { resultTripId: null } });
+      await legacy.models.trips.createCollection();
+      await legacy.models.counters.createCollection();
+
+      const tripNew = fixture();
+      const tripRepo = new MongoTripRepository(legacy);
+      await tripRepo.create(tripNew);
+      const idNew = tripNew.toSnapshot().id;
+
+      await legacy.models.messages.create({ id: "m-legacy-1", seq: 7, tripId: idNew, role: "user", parts: [{ type: "text", text: "old" }], actorUserId: "owner", source: "chat", tripVersion: 0, createdAt: new Date().toISOString() });
+
+      const events: string[] = [];
+      const origDropIndex = msgCol.dropIndex.bind(msgCol);
+      const origCreateIndexes = legacy.models.messages.createIndexes.bind(legacy.models.messages);
+      const dropSpy = vi.spyOn(msgCol, "dropIndex").mockImplementation(async (name, options) => {
+        events.push(`drop:${name}`);
+        return origDropIndex(name, options);
+      });
+      const createSpy = vi.spyOn(legacy.models.messages, "createIndexes").mockImplementation(async (options) => {
+        events.push("createIndexes");
+        return origCreateIndexes(options);
+      });
+      try {
+        await initializeMongo(legacy);
+      } finally {
+        dropSpy.mockRestore();
+        createSpy.mockRestore();
+      }
+
+      expect(events.indexOf("drop:tripId_1_seq_1")).toBeLessThan(events.indexOf("createIndexes"));
+      expect(events.indexOf("createIndexes")).toBeLessThan(events.indexOf("drop:seq_1"));
+
+      const indexes = await msgCol.indexes();
+      expect(indexes.some(i => Object.keys(i.key).length === 1 && i.key.seq === 1 && i.unique === true)).toBe(false);
+      expect(indexes.some(i => i.key.tripId === 1 && i.key.seq === 1 && i.unique === true)).toBe(true);
+
+      const proposalTtl = (await proposalCol.indexes()).find(i => i.key.expiresAt === 1 && i.expireAfterSeconds === 0);
+      expect(proposalTtl?.partialFilterExpression).toEqual({ resultTripId: { $type: "null" } });
+
+      expect((await legacy.models.counters.findOne({ name: `agent_messages:${idNew}` }).lean())?.value).toBe(7);
+
+      const appended = await new MongoAgentSessionRepository(legacy).appendMessage({ id: crypto.randomUUID(), tripId: idNew, role: "user", source: "chat", actorUserId: "owner", parts: [{ type: "text", text: "new" }], tripVersion: 0 });
+      expect(appended.seq).toBe(8);
+
+      // Now that legacy global seq_1 is gone, verify $max backfill with both trips having max message seq = 7.
+      const tripHigh = fixture();
+      const tripLow = fixture();
+      await tripRepo.create(tripHigh);
+      await tripRepo.create(tripLow);
+      const idHigh = tripHigh.toSnapshot().id;
+      const idLow = tripLow.toSnapshot().id;
+      await legacy.models.messages.create({ id: "m-legacy-high", seq: 7, tripId: idHigh, role: "user", parts: [{ type: "text", text: "high" }], actorUserId: "owner", source: "chat", tripVersion: 0, createdAt: new Date().toISOString() });
+      await legacy.models.messages.create({ id: "m-legacy-low", seq: 7, tripId: idLow, role: "user", parts: [{ type: "text", text: "low" }], actorUserId: "owner", source: "chat", tripVersion: 0, createdAt: new Date().toISOString() });
+      await legacy.models.counters.create({ name: `agent_messages:${idHigh}`, value: 10 });
+      await legacy.models.counters.create({ name: `agent_messages:${idLow}`, value: 3 });
+
+      // Re-running initializeMongo is idempotent, including when dropIndex returns MongoDB error code 27 (IndexNotFound).
+      await initializeMongo(legacy);
+      const origIndexes = msgCol.indexes.bind(msgCol);
+      const staleIndexesSpy = vi.spyOn(msgCol, "indexes").mockImplementationOnce(async () => [
+        ...(await origIndexes()),
+        { v: 2, key: { seq: 1 }, name: "seq_1", unique: true },
+      ]);
+      const notFoundDropSpy = vi.spyOn(msgCol, "dropIndex").mockRejectedValueOnce(Object.assign(new Error("index not found with name [seq_1]"), { code: 27 }));
+      try {
+        await expect(initializeMongo(legacy)).resolves.toBeUndefined();
+      } finally {
+        staleIndexesSpy.mockRestore();
+        notFoundDropSpy.mockRestore();
+      }
+      expect((await legacy.models.counters.findOne({ name: `agent_messages:${idHigh}` }).lean())?.value).toBe(10);
+      expect((await legacy.models.counters.findOne({ name: `agent_messages:${idLow}` }).lean())?.value).toBe(7);
+      expect((await legacy.models.counters.findOne({ name: `agent_messages:${idNew}` }).lean())?.value).toBe(8);
+    } finally {
+      await legacy.close();
+    }
   });
   it("round-trips DTOs without Mongo fields and scopes summaries by membership", async () => {
     const trip = fixture(); await trips.create(trip);
     expect((await trips.findById(trip.toSnapshot().id))!.toSnapshot()).toEqual(trip.toSnapshot());
     expect((await trips.findSummaries("owner")).some(t => t.id === trip.toSnapshot().id)).toBe(true);
     expect((await trips.findSummaries("stranger")).some(t => t.id === trip.toSnapshot().id)).toBe(false);
+  });
+  it("isolates summaries between users and hides unowned template trips", async () => {
+    const tripA = Trip.create({ title: "User A trip", currency: "INR", startDate: "2099-02-01", dayCount: 2 }, { id: "user-a", name: "Alice" });
+    const memberA = tripA.toSnapshot().members[0]!.id;
+    tripA.insertStop({ day: 1, index: 0, time: "08:00", name: "Train", lat: 10, lng: 20, category: "Transit" }, memberA);
+    tripA.insertStop({ day: 1, index: 1, time: "10:00", name: "Fort", lat: 26.9, lng: 75.8, category: "Sight" }, memberA);
+    const snapA = tripA.toSnapshot();
+    snapA.stops[0]!.transit = true;
+    const tripB = Trip.create({ title: "User B trip", currency: "INR", startDate: "2099-03-01", dayCount: 2 }, { id: "user-b", name: "Bob" });
+    const templateSnap = Trip.create({ title: "Unowned template", currency: "INR", startDate: "2099-04-01", dayCount: 1 }, { id: "temp", name: "Demo" }).toSnapshot();
+    templateSnap.members[0]!.userId = null;
+    await trips.create(Trip.fromSnapshot(snapA));
+    await trips.create(tripB);
+    await trips.create(Trip.fromSnapshot(templateSnap));
+
+    const summariesA = await trips.findSummaries("user-a");
+    const summariesB = await trips.findSummaries("user-b");
+    expect(summariesA.map(t => t.id)).toEqual([snapA.id]);
+    expect(summariesB.map(t => t.id)).toEqual([tripB.toSnapshot().id]);
+    expect(summariesA[0]).toMatchObject({
+      title: "User A trip",
+      memberCount: 1,
+      stopCount: 2,
+      creatorName: "Alice",
+      location: { lat: 26.9, lng: 75.8 },
+    });
+    expect(await trips.findSummaries("user-nobody")).toEqual([]);
   });
   it("rolls back all child writes on invalid creation", async () => {
     const s = fixture().toSnapshot(); s.stops[0]!.day = 99;
@@ -162,13 +288,56 @@ describe("Mongo replica-set persistence", () => {
     expect(after.members[0]).toMatchObject({ name: "Updated Name", initials: "UN", image: null });
     expect(after.version).toBe(before + 1);
   });
-  it("maintains message sequence and permits one suggestion claimant", async () => {
-    const trip = fixture(); await trips.create(trip); const id = trip.toSnapshot().id;
+  it("batch writes preserve stops, votes, comments and skip empty removeStops", async () => {
+    const trip = fixture();
+    trip.addMember({ userId: "co", name: "Co", role: "editor", canInvite: false });
+    const s = trip.toSnapshot();
+    const [ownerMember, coMember] = s.members;
+    trip.insertStop({ day: 2, index: 0, time: "14:00", name: "Park", lat: 26.5, lng: 80.5, category: "Park" }, ownerMember!.id);
+    const [firstStop, secondStop] = trip.toSnapshot().stops;
+    trip.toggleVote(firstStop!.id, ownerMember!.id);
+    trip.toggleVote(firstStop!.id, coMember!.id);
+    trip.addComment(firstStop!.id, ownerMember!.id, "First note");
+    trip.addComment(firstStop!.id, coMember!.id, "Second note");
+    trip.toggleVote(secondStop!.id, coMember!.id);
+    await trips.create(trip);
+
+    const removeSpy = vi.spyOn(trips, "removeStops");
+    const loaded = (await trips.findById(s.id))!;
+    const version = loaded.toSnapshot().version;
+    loaded.updateStop(firstStop!.id, { name: "Updated Museum" });
+    loaded.insertStop({ day: 1, index: 1, time: "12:00", name: "Cafe", lat: 26.1, lng: 80.1, category: "Food" }, coMember!.id);
+    await trips.save(loaded, version);
+    expect(removeSpy).not.toHaveBeenCalled();
+    removeSpy.mockRestore();
+
+    const reloaded = (await trips.findById(s.id))!.toSnapshot();
+    expect(reloaded.stops).toEqual(loaded.toSnapshot().stops);
+    const rawStops = await db.models.stops.find({ tripId: s.id }).lean();
+    expect(rawStops.every(row => typeof row._id === "string")).toBe(true);
+    const rawComments = await db.models.comments.find({ tripId: s.id, stopId: firstStop!.id }).sort({ order: 1 }).lean();
+    expect(rawComments.map(c => c.text)).toEqual(["Second note", "First note"]);
+    expect(await db.models.votes.countDocuments({ tripId: s.id })).toBe(3);
+  });
+  it("maintains independent per-trip message sequences and permits one suggestion claimant", async () => {
+    const tripA = fixture();
+    const tripB = fixture();
+    await trips.create(tripA);
+    await trips.create(tripB);
+    const idA = tripA.toSnapshot().id;
+    const idB = tripB.toSnapshot().id;
     const repo = new MongoAgentSessionRepository(db);
-    await Promise.all(Array.from({ length: 4 }, () => repo.appendMessage({ id: crypto.randomUUID(), tripId: id, role: "user", source: "chat", actorUserId: "owner", parts: [{ type: "text", text: "hello" }], tripVersion: 0 })));
-    const messages = await repo.listMessages(id); expect(new Set(messages.map(m => m.seq)).size).toBe(4);
-    expect(await repo.latestSeq(id)).toBe(messages[3]!.seq);
-    const suggestion = await repo.createSuggestion({ id: crypto.randomUUID(), tripId: id, messageId: null, severity: "info", confidence: 0.9, reason: "test", suggestionText: "test", patch: { kind: "rename_trip", title: "Proposed" }, tripVersion: 0, expiresAt: null });
+    await Promise.all([
+      ...Array.from({ length: 4 }, () => repo.appendMessage({ id: crypto.randomUUID(), tripId: idA, role: "user", source: "chat", actorUserId: "owner", parts: [{ type: "text", text: "hello A" }], tripVersion: 0 })),
+      ...Array.from({ length: 3 }, () => repo.appendMessage({ id: crypto.randomUUID(), tripId: idB, role: "user", source: "chat", actorUserId: "owner", parts: [{ type: "text", text: "hello B" }], tripVersion: 0 })),
+    ]);
+    const messagesA = await repo.listMessages(idA);
+    const messagesB = await repo.listMessages(idB);
+    expect(messagesA.map(m => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(messagesB.map(m => m.seq)).toEqual([1, 2, 3]);
+    expect(await repo.latestSeq(idA)).toBe(4);
+    expect(await repo.latestSeq(idB)).toBe(3);
+    const suggestion = await repo.createSuggestion({ id: crypto.randomUUID(), tripId: idA, messageId: null, severity: "info", confidence: 0.9, reason: "test", suggestionText: "test", patch: { kind: "rename_trip", title: "Proposed" }, tripVersion: 0, expiresAt: null });
     expect((await Promise.all([repo.claimForApply(suggestion.id, "owner"), repo.claimForApply(suggestion.id, "owner")])).filter(Boolean)).toHaveLength(1);
   });
   it("preserves unrelated preferences and deduplicates invite acceptances", async () => {

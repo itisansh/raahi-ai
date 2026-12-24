@@ -49,11 +49,15 @@ export class MongoBudgetStore implements BudgetStore {
       const repository = new MongoTripRepository(this.db);
       const revision = await repository.bump(tripId, session, Number(row.baseRevision));
       await repository.removeStops(tripId, removed, session);
-      const intake = context.trip.intake!;
-      const costs = { ...intake.budgetForecast!.costs };
+      const intake = context.trip.intake;
+      const forecast = intake?.budgetForecast;
+      if (!intake || !forecast) {
+        throw new DomainError("budget_not_ready", "Trip budget forecast is required before approving a replan");
+      }
+      const costs = { ...forecast.costs };
       removed.forEach(stopId => { delete costs[stopId]; });
-      await this.db.models.trips.updateOne({ id: tripId }, { $set: { intake: { ...intake, budgetForecast: { ...intake.budgetForecast, costs } } } }, { session, runValidators: true });
-      await this.db.models.proposals.updateOne({ id, ownerId: actor }, { $set: { resultTripId: tripId, approvedAt: new Date(), payload: { ...row.payload as object, appliedRevision: revision, approvedBy: actor, beforeStops: context.trip.stops, afterStops: context.trip.stops.filter(stop => !removed.includes(stop.id)), beforeForecast: intake.budgetForecast } } }, { session, runValidators: true });
+      await this.db.models.trips.updateOne({ id: tripId }, { $set: { intake: { ...intake, budgetForecast: { ...forecast, costs } } } }, { session, runValidators: true });
+      await this.db.models.proposals.updateOne({ id, ownerId: actor }, { $set: { resultTripId: tripId, approvedAt: new Date(), payload: { ...row.payload as object, appliedRevision: revision, approvedBy: actor, beforeStops: context.trip.stops, afterStops: context.trip.stops.filter(stop => !removed.includes(stop.id)), beforeForecast: forecast } } }, { session, runValidators: true });
       return { tripId, revision };
     });
     if (result.revision !== null) await this.notify(tripId, actor, result.revision);
