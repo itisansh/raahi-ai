@@ -750,7 +750,7 @@ export function TravelPlannerPage({ tripId }: { tripId: string }) {
               type="button"
               onClick={() => setAgentPanel(false)}
               aria-label={ta("toggle.open")}
-              className="wf-pressable absolute right-4 bottom-4 z-30 flex size-14 items-center justify-center rounded-full bg-[#080d24] shadow-lg"
+              className="raahi-ai-action wf-pressable absolute right-4 bottom-4 z-30 flex size-14 items-center justify-center rounded-full border border-white/30 shadow-xl hover:border-white/60"
             >
               <AgentAvatar className="size-12" />
             </button>

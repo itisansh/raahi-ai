@@ -1414,7 +1414,7 @@ function InsertComposer({
     // Concentric radius: rounded-lg (10px) fields + 10px padding = 20px shell.
     // `my-2` gives the open composer breathing room from the cards above and
     // below (the collapsed insert triggers are flush by design).
-    <div className="wf-enter my-2 flex flex-col gap-2 rounded-[20px] border border-corn-300 bg-card p-2.5 shadow-sm">
+    <div className="wf-enter my-2 flex flex-col gap-2 rounded-[20px] border border-border bg-card p-2.5 shadow-sm">
       <PlaceSearch
         autoFocus
         value={compose.name}

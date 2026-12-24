@@ -79,7 +79,7 @@ export function TripCard({
   return (
     <Card
       className={cn(
-        "wf-enter group cursor-pointer overflow-hidden border border-border p-0 shadow-[var(--shadow-border)] transition-[border-color,box-shadow,scale] duration-[var(--dur-base)] ease-[var(--ease-out)] hover:border-corn-300 hover:shadow-md active:scale-[var(--press-scale)]",
+        "wf-enter group cursor-pointer overflow-hidden border border-border p-0 shadow-sm transition-[border-color,box-shadow,scale] duration-[var(--dur-base)] ease-[var(--ease-out)] hover:border-border-strong hover:shadow-md active:scale-[var(--press-scale)]",
         featured && "md:min-h-[390px]",
       )}
       onClick={onOpen}

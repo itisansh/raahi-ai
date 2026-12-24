@@ -1,19 +1,81 @@
-/* Shared blue, violet and pink light for assistant entry points and voice. */
+/* Shared Gemini-inspired luminous aura: electric blue, violet, indigo & pink */
+@keyframes gemini-breathe {
+  0%, 100% {
+    box-shadow: 0 0 16px rgba(66, 133, 244, 0.4), 0 0 32px rgba(156, 101, 239, 0.25), inset 0 0 10px rgba(255, 255, 255, 0.3);
+    filter: drop-shadow(0 0 10px rgba(66, 133, 244, 0.5));
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(66, 133, 244, 0.7), 0 0 52px rgba(237, 96, 188, 0.4), inset 0 0 14px rgba(255, 255, 255, 0.5);
+    filter: drop-shadow(0 0 18px rgba(156, 101, 239, 0.75));
+  }
+}
+
+@keyframes gemini-shimmer {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
 .raahi-ai-orb {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   position: relative;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 56%, #101534 17%, #296bff 29%, #090f2d 43%, #67caff 62%, #d5f5ff 67%, #172446 74%);
-  box-shadow: 0 0 16px #448aff55, inset 0 -5px 10px #020619;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: radial-gradient(circle at 35% 30%, #7db2ff 0%, #3f83f8 30%, #7e3af2 60%, #1e1035 90%);
+  animation: gemini-breathe 4s ease-in-out infinite;
 }
+
+.raahi-ai-orb::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: conic-gradient(from 180deg at 50% 50%, #4285f4, #9c65ef, #ed60bc, #4285f4);
+  filter: blur(8px);
+  opacity: 0.65;
+  z-index: -1;
+  animation: gemini-shimmer 6s linear infinite;
+}
+
 .raahi-ai-action {
-  color: #f6f7ff;
-  border: 1px solid #738aff;
-  background: linear-gradient(110deg, #271633, #101d43);
-  box-shadow: -3px 0 14px #dc55ba33, 3px 0 14px #448aff44;
+  position: relative;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: linear-gradient(135deg, rgba(20, 24, 45, 0.95), rgba(12, 14, 28, 0.95));
+  box-shadow: 0 0 18px rgba(66, 133, 244, 0.35), 0 0 32px rgba(156, 101, 239, 0.2);
+  transition: all 250ms ease-out;
 }
-.raahi-ai-action:hover { background: #202950; }
+
+.raahi-ai-action::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: conic-gradient(from 0deg, #4285f440, #9c65ef40, #ed60bc40, #4285f440);
+  filter: blur(6px);
+  opacity: 0.45;
+  z-index: -1;
+  transition: opacity 300ms ease;
+}
+
+.raahi-ai-action:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 28px rgba(66, 133, 244, 0.6), 0 0 48px rgba(156, 101, 239, 0.4);
+}
+
+.raahi-ai-action:hover::after {
+  opacity: 0.85;
+}
+
 .raahi-ai-composer {
-  border: 1px solid #8277dd;
-  box-shadow: -4px 0 18px #dc55ba22, 4px 0 18px #448aff33;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(16, 17, 24, 0.95);
+  box-shadow: 0 0 20px rgba(66, 133, 244, 0.22), 0 0 38px rgba(156, 101, 239, 0.16);
+  transition: border-color 250ms, box-shadow 250ms;
+}
+
+.raahi-ai-composer:focus-within {
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 30px rgba(66, 133, 244, 0.4), 0 0 52px rgba(237, 96, 188, 0.25);
 }

@@ -112,7 +112,7 @@ export function TodayView({
         <button
           type="button"
           onClick={onRecord}
-          className="wf-enter wf-interactive wf-pressable flex min-h-60 w-full flex-col rounded-2xl border border-border bg-card p-5 text-left shadow-[var(--shadow-border)] transition-[border-color,box-shadow,scale] duration-[var(--dur-base)] ease-[var(--ease-out)] hover:border-corn-300 hover:shadow-md [&:hover_.today-arrow]:translate-x-0.5 md:p-6"
+          className="wf-enter wf-interactive wf-pressable flex min-h-60 w-full flex-col rounded-2xl border border-border bg-card p-5 text-left shadow-sm transition-[border-color,box-shadow,scale] duration-[var(--dur-base)] ease-[var(--ease-out)] hover:border-border-strong hover:shadow-md [&:hover_.today-arrow]:translate-x-0.5 md:p-6"
         >
           <div className="flex items-center justify-between gap-3">
             <span className="flex size-11 items-center justify-center rounded-xl bg-brand-muted text-corn-600">

@@ -343,7 +343,7 @@ export function JournalDetail({
                               unavailableLabel={t("journal.detail.mapUnavailable")}
                             />
                           ) : (
-                            <blockquote className="my-6 border-l-2 border-corn-500 pl-5 text-muted-foreground italic">
+                            <blockquote className="my-6 border-l-2 border-border pl-5 text-muted-foreground italic">
                               {children}
                             </blockquote>
                           ),
@@ -434,7 +434,7 @@ export function JournalDetail({
                       className={cn(
                         "block border-l-2 py-2 pr-1 text-sm transition-colors",
                         activeSection === section.id
-                          ? "-ml-0.5 border-corn-500 font-medium text-foreground"
+                          ? "-ml-0.5 border-foreground font-medium text-foreground"
                           : "-ml-0.5 border-transparent text-muted-foreground hover:text-foreground",
                       )}
                       style={{ paddingLeft: `${16 + Math.max(0, section.level - 1) * 10}px` }}
