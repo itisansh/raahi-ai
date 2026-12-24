@@ -25,7 +25,7 @@ export function normalizeEmailLocale(raw: string | null | undefined): EmailLocal
  */
 export function resolveEmailLocale(headers: Headers | null | undefined): EmailLocale {
   if (!headers) return DEFAULT_EMAIL_LOCALE;
-  const explicit = headers.get(EMAIL_LANG_HEADER) ?? headers.get("x-opentrip-lang");
+  const explicit = headers.get(EMAIL_LANG_HEADER);
   if (explicit) return normalizeEmailLocale(explicit);
 
   const accept = headers.get("accept-language");

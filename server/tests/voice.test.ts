@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { VoiceTokenService } from "../src/services/voice/voice-token-service";
 import { ElevenLabsTokenProvider } from "../src/integrations/voice/elevenlabs-token-provider";
-import { createVoiceTokenLimiter } from "../src/integrations/voice/voice-token-limiter";
+import { createRateLimiter, createVoiceTokenLimiter } from "../src/integrations/voice/voice-token-limiter";
 import type { Container } from "../src/config/container";
 import type { AuthRateLimitStorage } from "../src/integrations/auth/auth-rate-limit";
 import { createApp } from "./http-app";
@@ -89,5 +89,19 @@ describe("voice issuance limiter", () => {
     expect(consume).toHaveBeenCalledWith("voice-token:a", { window: 60, max: 5 });
     consume.mockRejectedValueOnce(new Error("storage unavailable"));
     await expect(limiter.consume("a")).rejects.toMatchObject({ code: "voice_unavailable" });
+  });
+  it("supports custom maxRequests and windowMs via createRateLimiter", async () => {
+    let now = 0;
+    const limiter = createRateLimiter(undefined, "weather", { maxRequests: 2, windowMs: 30_000, now: () => now });
+    expect(await limiter.consume("u1")).toBe(true);
+    expect(await limiter.consume("u1")).toBe(true);
+    expect(await limiter.consume("u1")).toBe(false);
+    now = 30_000;
+    expect(await limiter.consume("u1")).toBe(true);
+
+    const consume = vi.fn(async () => ({ allowed: true, retryAfter: null }));
+    const shared = createRateLimiter({ consume } as unknown as AuthRateLimitStorage, "agent-user", { maxRequests: 10, windowMs: 60_000 });
+    expect(await shared.consume("u1")).toBe(true);
+    expect(consume).toHaveBeenCalledWith("agent-user:u1", { window: 60, max: 10 });
   });
 });

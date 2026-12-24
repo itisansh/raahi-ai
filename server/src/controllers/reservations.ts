@@ -1,6 +1,7 @@
 import type { Container } from "../config/container";
 import { ok, fail } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
+import { requireUser } from "./helpers";
 import { reservationDraftSchema, updateReservationSchema } from "./schemas";
 
 export function createReservationsControllers(container: Container) {
@@ -11,7 +12,7 @@ export function createReservationsControllers(container: Container) {
         c,
         await reservationService.list(
           c.req.param("id"),
-          c.get("user")!.id,
+          requireUser(c).id,
         ),
       ),
 
@@ -30,7 +31,7 @@ export function createReservationsControllers(container: Container) {
         c,
         await reservationService.create(
           c.req.param("id"),
-          c.get("user")!.id,
+          requireUser(c).id,
           input,
           idempotencyKey,
         ),
@@ -49,7 +50,7 @@ export function createReservationsControllers(container: Container) {
         await reservationService.update(
           c.req.param("id"),
           c.req.param("reservationId"),
-          c.get("user")!.id,
+          requireUser(c).id,
           revision,
           input,
         ),
@@ -66,7 +67,7 @@ export function createReservationsControllers(container: Container) {
         await reservationService.cancel(
           c.req.param("id"),
           c.req.param("reservationId"),
-          c.get("user")!.id,
+          requireUser(c).id,
           revision,
         ),
       );
@@ -80,7 +81,7 @@ export function createReservationsControllers(container: Container) {
       await reservationService.delete(
         c.req.param("id"),
         c.req.param("reservationId"),
-        c.get("user")!.id,
+        requireUser(c).id,
         revision,
       );
       return ok(c, { deleted: true });

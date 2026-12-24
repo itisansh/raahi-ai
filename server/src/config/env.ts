@@ -201,21 +201,13 @@ export function loadConfig(env: RawEnv): AppConfig {
         env.GOOGLE_CLIENT_ID?.trim() ||
         env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||
         env.GOOGLE_AUTH_CLIENT_ID?.trim() ||
-        env.GOOGLE_ID?.trim() ||
-        process.env.GOOGLE_CLIENT_ID?.trim() ||
-        process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ||
-        process.env.GOOGLE_AUTH_CLIENT_ID?.trim() ||
-        process.env.GOOGLE_ID?.trim();
+        env.GOOGLE_ID?.trim();
 
     const googleClientSecret =
         env.GOOGLE_CLIENT_SECRET?.trim() ||
         env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() ||
         env.GOOGLE_AUTH_CLIENT_SECRET?.trim() ||
-        env.GOOGLE_SECRET?.trim() ||
-        process.env.GOOGLE_CLIENT_SECRET?.trim() ||
-        process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() ||
-        process.env.GOOGLE_AUTH_CLIENT_SECRET?.trim() ||
-        process.env.GOOGLE_SECRET?.trim();
+        env.GOOGLE_SECRET?.trim();
 
     return {
         travelWeatherProvider: env.TRAVEL_WEATHER_PROVIDER === "open-meteo" ? "open-meteo" : undefined,
@@ -224,7 +216,7 @@ export function loadConfig(env: RawEnv): AppConfig {
         elevenLabsVoiceHi: env.ELEVENLABS_VOICE_ID_HI?.trim() || undefined,
         betterAuthSecret,
         betterAuthUrl: baseUrl,
-        trustedOrigins: (env.TRUSTED_ORIGINS ?? `${baseUrl},opentrip://`)
+        trustedOrigins: (env.TRUSTED_ORIGINS ?? `${baseUrl},raahi://`)
             .split(",")
             .map((origin) => origin.trim())
             .filter(Boolean),
@@ -374,7 +366,7 @@ function parseAiConfig(env: RawEnv): AiConfig | null {
     const fallbackKey = env.OPENROUTER_API_KEY?.trim();
     const fallbackModel = env.AI_FALLBACK_MODEL?.trim() || "openrouter/free";
     const cooldownSeconds = parseNumber(env.AI_FALLBACK_COOLDOWN_SECONDS, "AI_FALLBACK_COOLDOWN_SECONDS", 60);
-    if (fallbackKey && fallbackModel !== "openrouter/free" && !fallbackModel.endsWith(":free") && !fallbackModel.includes("free") && !fallbackModel.startsWith("google/gemma")) {
+    if (fallbackKey && fallbackModel !== "openrouter/free" && !fallbackModel.endsWith(":free")) {
         throw new Error("AI_FALLBACK_MODEL must be openrouter/free or a :free model");
     }
     if (fallbackKey && (!Number.isFinite(cooldownSeconds) || cooldownSeconds < 1 || cooldownSeconds > 86400)) {

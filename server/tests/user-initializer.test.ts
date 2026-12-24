@@ -57,22 +57,24 @@ describe("mapGoogleProfileToDto", () => {
     });
   });
 
-  it("treats missing or non-string fields as null", () => {
+  it("treats missing or non-string optional fields as null when sub is valid", () => {
     const dto = mapGoogleProfileToDto({
-      sub: 123,
+      sub: "123",
       picture: "",
     });
 
     expect(dto.provider).toBe("google");
-    expect(dto.providerAccountId).toBe("unknown");
+    expect(dto.providerAccountId).toBe("123");
     expect(dto.email).toBeNull();
     expect(dto.name).toBeNull();
     expect(dto.image).toBeNull();
   });
 
-  it("survives a non-object profile", () => {
-    const dto = mapGoogleProfileToDto(null);
-    expect(dto.providerAccountId).toBe("unknown");
-    expect(dto.image).toBeNull();
+  it("rejects profiles with missing, empty, or non-string sub", () => {
+    expect(() => mapGoogleProfileToDto({ sub: 123 })).toThrow(/sub/i);
+    expect(() => mapGoogleProfileToDto({ sub: "" })).toThrow(/sub/i);
+    expect(() => mapGoogleProfileToDto({ sub: "   " })).toThrow(/sub/i);
+    expect(() => mapGoogleProfileToDto({})).toThrow(/sub/i);
+    expect(() => mapGoogleProfileToDto(null)).toThrow(/sub/i);
   });
 });

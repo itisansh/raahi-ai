@@ -60,6 +60,9 @@ services:
         sync: false
       - key: AI_API_KEY
         sync: false
+      # Optional OpenRouter fallback: set OPENROUTER_API_KEY and optionally AI_FALLBACK_MODEL.
+      # Code default is openrouter/free. Tested :free candidates:
+      # nvidia/nemotron-3.5-super-vl:free (structured outputs), google/gemma-4-31b-it:free (multilingual/Hinglish).
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICE_ID_EN

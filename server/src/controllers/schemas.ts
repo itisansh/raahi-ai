@@ -11,7 +11,7 @@ export const expenseSchema = expenseDraftSchema;
 
 export const dayNumberSchema = dayNumberParamSchema;
 
-export const commentSchema = z.object({ text: z.string().min(1) });
+export const commentSchema = z.object({ text: z.string().trim().min(1).max(2000) });
 
 export const reservationTypeSchema = z.enum([
   "flight",

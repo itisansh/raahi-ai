@@ -8,6 +8,7 @@ import type {
 import { LodgingService } from "../src/services/lodging/lodging-service";
 import { loadConfig, type RawEnv } from "../src/config/env";
 import {
+  AirbnbLodgingProvider,
   decodeListingId,
   extractDeferredStateJson,
   isAllowedByRobots,
@@ -140,6 +141,18 @@ describe("lodging config", () => {
     expect(config.lodging.ignoreRobotsTxt).toBe(true);
     expect(config.lodging.disableGeocoding).toBe(true);
     expect(config.lodging.timeoutMs).toBe(15_000);
+  });
+  it("rejects non-numeric Airbnb listing IDs", async () => {
+    const provider = new AirbnbLodgingProvider({
+      ignoreRobotsTxt: true,
+      disableGeocoding: true,
+      timeoutMs: 1_000,
+      geocodeUserAgent: "test",
+    });
+    const guests = { adults: 1, children: 0, infants: 0, pets: 0 };
+    await expect(provider.listingDetails({ id: "../s/evil", guests })).rejects.toThrow("numeric");
+    await expect(provider.listingDetails({ id: "123?foo=bar", guests })).rejects.toThrow("numeric");
+    await expect(provider.listingDetails({ id: "abc", guests })).rejects.toThrow("numeric");
   });
 });
 

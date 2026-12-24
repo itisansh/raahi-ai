@@ -60,7 +60,7 @@ function sanitizeUrl(value: string): string {
 
 function redactSecretsInText(value: string): string {
   return value
-    .replace(/\b(?:postgres(?:ql)?|mysql):\/\/[^\s]+/gi, "[DATABASE URL REDACTED]")
+    .replace(/\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?):\/\/[^\s]+/gi, "[DATABASE URL REDACTED]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
     .replace(
       /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)=([^\s&]+)/gi,

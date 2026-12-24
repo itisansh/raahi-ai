@@ -1,11 +1,16 @@
-import { isManagedUploadPath } from "../services/storage";
+import {
+  isManagedUploadPath,
+  isTripMediaStoragePath,
+  storageIdFromNamespace,
+} from "../services/storage";
 import type { Container } from "../config/container";
 import { ok, fail } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
 import { mobileOAuthStartQuerySchema, mobileOAuthExchangeSchema } from "./schemas";
+import { requireUser } from "./helpers";
 
 export function createPlatformControllers(container: Container) {
-  const { auth, fileStorage, config, weatherService, fxService, agentService } = container;
+  const { auth, fileStorage, config, tripService, weatherService, fxService, agentService, weatherLimiter, fxLimiter } = container;
   return {
     capabilities: (c) => {
       c.header("Cache-Control", "no-store");
@@ -42,7 +47,7 @@ export function createPlatformControllers(container: Container) {
     startOAuth: async (c) => {
       const { provider } = mobileOAuthStartQuerySchema.parse(c.req.query());
       if (!config.googleOAuth) {
-        return c.redirect("opentrip://auth/callback?error=oauth_unavailable");
+        return c.redirect("raahi://auth/callback?error=oauth_unavailable");
       }
       const callbackURL = new URL(
         "/api/mobile-auth/oauth/complete",
@@ -68,11 +73,11 @@ export function createPlatformControllers(container: Container) {
         const { token } = await auth.api.generateOneTimeToken({
           headers: c.req.raw.headers,
         });
-        const callback = new URL("opentrip://auth/callback");
+        const callback = new URL("raahi://auth/callback");
         callback.searchParams.set("code", token);
         return c.redirect(callback.toString());
       } catch {
-        return c.redirect("opentrip://auth/callback?error=oauth_session_missing");
+        return c.redirect("raahi://auth/callback?error=oauth_session_missing");
       }
     },
 
@@ -90,30 +95,66 @@ export function createPlatformControllers(container: Container) {
       if (!storagePath || !isManagedUploadPath(storagePath)) {
         return fail(c, "invalid_path", "Invalid path", 400);
       }
+      const isTripMedia = isTripMediaStoragePath(storagePath);
+      if (isTripMedia) {
+        const user = c.get("user");
+        if (!user) return fail(c, "unauthenticated", "Sign in required", 401);
+        const tripId = storageIdFromNamespace(storagePath.split("/")[1] ?? "");
+        if (!tripId) return fail(c, "invalid_path", "Invalid path", 400);
+        await tripService.assertReadable(tripId, user.id);
+      }
       const file = await fileStorage.read(storagePath);
       if (!file) return fail(c, "not_found", "File not found", 404);
       return new Response(file.content, {
         headers: {
           "Content-Type": file.contentType,
-          "Cache-Control": "public, max-age=31536000, immutable",
+          "Cache-Control": isTripMedia
+            ? "private, max-age=3600"
+            : "public, max-age=31536000, immutable",
           "X-Content-Type-Options": "nosniff",
         },
       });
     },
 
     getWeather: async (c) => {
-      const lat = Number(c.req.query("lat"));
-      const lon = Number(c.req.query("lon"));
+      const user = requireUser(c);
+      if (!(await weatherLimiter.consume(user.id))) {
+        c.header("Retry-After", "60");
+        return fail(c, "weather_rate_limited", "Too many weather requests. Please retry shortly.", 429);
+      }
+      const latRaw = c.req.query("lat")?.trim() ?? "";
+      const lonRaw = c.req.query("lon")?.trim() ?? "";
+      const lat = Number(latRaw);
+      const lon = Number(lonRaw);
       const date = c.req.query("date")?.trim();
       const time = c.req.query("time")?.trim();
       const lang = c.req.query("lang")?.trim() || "en";
-      if (Number.isNaN(lat) || Number.isNaN(lon)) {
-        return fail(c, "invalid_coordinates", "lat and lon are required", 400);
+      if (
+        !latRaw ||
+        !lonRaw ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        return fail(
+          c,
+          "invalid_coordinates",
+          "Valid lat (-90 to 90) and lon (-180 to 180) are required",
+          400,
+        );
       }
       return ok(c, await weatherService.getWeather(lat, lon, date, time, lang));
     },
 
     getFxRates: async (c) => {
+      const user = requireUser(c);
+      if (!(await fxLimiter.consume(user.id))) {
+        c.header("Retry-After", "60");
+        return fail(c, "fx_rate_limited", "Too many exchange-rate requests. Please retry shortly.", 429);
+      }
       const base = c.req.query("base")?.trim() ?? "";
       const quotesRaw = c.req.query("quotes")?.trim() ?? "";
       const date = c.req.query("date")?.trim();

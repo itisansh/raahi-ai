@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { HistoryService, type HistoryStore } from "../services/history/history-service";
 import { FinanceService, type FinanceStore } from "../services/finance/finance-service";
 import type { AuthRateLimitStorage } from "../integrations/auth/auth-rate-limit";
@@ -48,12 +49,15 @@ import { AiSdkExpenseModel } from "../integrations/ai/expense-model.ai-sdk";
 import { SpokenSummaryService } from "../services/voice/spoken-summary";
 import { ElevenLabsSpeechProvider } from "../integrations/voice/elevenlabs-speech-provider";
 import { ElevenLabsTokenProvider } from "../integrations/voice/elevenlabs-token-provider";
-import { createVoiceTokenLimiter } from "../integrations/voice/voice-token-limiter";
+import { createNodeRateLimitStorage } from "../integrations/auth/node-rate-limit-storage";
+import { createRateLimiter, createVoiceTokenLimiter } from "../integrations/voice/voice-token-limiter";
+import type { VoiceTokenLimiter } from "../services/voice/voice-token-service";
 import { PlanningService } from "../services/planning/planning-service";
 import { AiSdkPlanningModel } from "../integrations/ai/planning-model.ai-sdk";
 import { ProposalApprovalService } from "../services/planning/approval-service";
 
 import type { TripRepository } from "../services/rules/trip";
+import { NotFoundError } from "../services/rules/shared/errors";
 import type { TripInviteRepository } from "../services/rules/invite";
 import type { ReservationRepository } from "../services/rules/reservation";
 import type { AgentSessionRepository } from "../services/rules/agent";
@@ -82,8 +86,10 @@ export interface CreateContainerOptions {
   streetViewCache?: StreetViewCache;
   /** Publisher supplied by the selected runtime. */
   tripChangePublisher?: TripChangePublisher;
-  /** Atomic rate-limit storage supplied by the selected runtime. */
+  /** Atomic rate-limit storage supplied by the selected runtime for auth IP limits. */
   authRateLimitStorage?: AuthRateLimitStorage;
+  /** Atomic rate-limit storage for authenticated feature limits (isolated from auth IP buckets). */
+  featureRateLimitStorage?: AuthRateLimitStorage;
   /** Trusted client-IP headers used to partition authentication limits. */
   authIpAddressHeaders?: string[];
 }
@@ -99,6 +105,10 @@ export interface Container {
   proposalApprovalService: ProposalApprovalService | null;
   planningService: PlanningService;
   voiceTokenService: VoiceTokenService;
+  agentUserLimiter: VoiceTokenLimiter;
+  agentTripLimiter: VoiceTokenLimiter;
+  weatherLimiter: VoiceTokenLimiter;
+  fxLimiter: VoiceTokenLimiter;
   config: AppConfig;
   auth: Auth;
   tripService: TripService;
@@ -180,6 +190,9 @@ export function assembleContainer(config: AppConfig, fileStorage: FileStorage, p
         observability,
       )
     : null;
+  const toolApprovalSecret = createHmac("sha256", config.betterAuthSecret)
+    .update("raahi:tool-approval:v1")
+    .digest("hex");
   const agentService = config.ai
     ? new AgentService(
         tripRepository,
@@ -190,6 +203,7 @@ export function assembleContainer(config: AppConfig, fileStorage: FileStorage, p
           geoService,
           lodgingService,
           fileStorage,
+          { toolApprovalSecret },
         ),
         new StreetViewGroundingService(
           geoService,
@@ -204,7 +218,16 @@ export function assembleContainer(config: AppConfig, fileStorage: FileStorage, p
       )
     : null;
 
-  const deferred: Promise<unknown>[] = [];
+  const loadReadableSnapshot = async (id: string, actor: string) => {
+    const trip = await tripRepository.findById(id);
+    if (!trip || !trip.permissionsFor(actor).isMember) {
+      throw new NotFoundError("trip_not_found", `Trip ${id} not found`);
+    }
+    return trip.toSnapshot();
+  };
+  const featureRateLimitStorage =
+    options?.featureRateLimitStorage ?? createNodeRateLimitStorage();
+  const deferred = new Set<Promise<unknown>>();
 
   const disposePools = persistence.dispose;
   const proposalStore = persistence.proposals;
@@ -212,32 +235,30 @@ export function assembleContainer(config: AppConfig, fileStorage: FileStorage, p
     ? new ElevenLabsSpeechProvider(config.elevenLabsApiKey, { en: config.elevenLabsVoiceEn, hi: config.elevenLabsVoiceHi }) : null;
   return {
     config,
-    medicalService: new MedicalService(async (id, actor) => {
-      await tripService.assertReadable(id, actor);
-      return (await tripRepository.findById(id))!.toSnapshot();
-    }, geoService, config.geo.provider, createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "medical-places")),
-    indiaTravelService: new IndiaTravelService(async (id, actor) => {
-      await tripService.assertReadable(id, actor);
-      return (await tripRepository.findById(id))!.toSnapshot();
-    }, geoService, config.geo.provider, config.travelWeatherProvider ? new OpenMeteoTravelProvider() : null, createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "india-travel")),
+    medicalService: new MedicalService(loadReadableSnapshot, geoService, config.geo.provider, createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "medical-places")),
+    indiaTravelService: new IndiaTravelService(loadReadableSnapshot, geoService, config.geo.provider, config.travelWeatherProvider ? new OpenMeteoTravelProvider() : null, createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "india-travel")),
     historyService: persistence.history ? new HistoryService(persistence.history) : undefined,
     financeService: persistence.finance ? new FinanceService(persistence.finance) : undefined,
-    budgetService: persistence.budget ? new BudgetService(persistence.budget, config.ai ? new AiSdkBudgetModel(config.ai) : null, createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "budget-replan")) : undefined,
+    budgetService: persistence.budget ? new BudgetService(persistence.budget, config.ai ? new AiSdkBudgetModel(config.ai) : null, createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "budget-replan")) : undefined,
     proposalApprovalService: proposalStore ? new ProposalApprovalService(proposalStore) : null,
-    voiceExpenseService: new VoiceExpenseService(config.ai ? new AiSdkExpenseModel(config.ai) : null, (id, userId) => tripService.assertEditable(id, userId), createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "expense-voice")),
-    spokenSummaryService: proposalStore ? new SpokenSummaryService((id, ownerId) => proposalStore.read(id, ownerId), speechProvider, createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "speech")) : undefined,
+    voiceExpenseService: new VoiceExpenseService(config.ai ? new AiSdkExpenseModel(config.ai) : null, (id, userId) => tripService.assertEditable(id, userId), createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "expense-voice")),
+    spokenSummaryService: proposalStore ? new SpokenSummaryService((id, ownerId) => proposalStore.read(id, ownerId), speechProvider, createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "speech")) : undefined,
     planningService: new PlanningService(
       config.ai ? new AiSdkPlanningModel(config.ai) : null,
       geoService,
       config.geo.provider,
       (tripId, userId) => tripService.getPlanningContext(tripId, userId),
-      createVoiceTokenLimiter(options?.authRateLimitStorage, Date.now, "planning-preview"),
+      createVoiceTokenLimiter(featureRateLimitStorage, Date.now, "planning-preview"),
       proposalStore,
     ),
     voiceTokenService: new VoiceTokenService(
       config.elevenLabsApiKey ? new ElevenLabsTokenProvider(config.elevenLabsApiKey) : null,
-      createVoiceTokenLimiter(options?.authRateLimitStorage),
+      createVoiceTokenLimiter(featureRateLimitStorage),
     ),
+    agentUserLimiter: createRateLimiter(featureRateLimitStorage, "agent-user", { maxRequests: 10, windowMs: 60_000 }),
+    agentTripLimiter: createRateLimiter(featureRateLimitStorage, "agent-trip", { maxRequests: 20, windowMs: 60_000 }),
+    weatherLimiter: createRateLimiter(featureRateLimitStorage, "weather", { maxRequests: 30, windowMs: 60_000 }),
+    fxLimiter: createRateLimiter(featureRateLimitStorage, "fx", { maxRequests: 30, windowMs: 60_000 }),
     auth,
     tripService,
     tripInviteService,
@@ -253,11 +274,19 @@ export function assembleContainer(config: AppConfig, fileStorage: FileStorage, p
     tripMediaService,
     agentService,
     trackDeferred: (task) => {
-      deferred.push(task);
+      deferred.add(task);
+      void task.then(
+        () => {
+          deferred.delete(task);
+        },
+        () => {
+          deferred.delete(task);
+        },
+      );
     },
     disposeAfterDeferred: async () => {
-      if (deferred.length > 0) {
-        await Promise.allSettled(deferred);
+      while (deferred.size > 0) {
+        await Promise.allSettled([...deferred]);
       }
       await disposePools();
     },

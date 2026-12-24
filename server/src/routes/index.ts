@@ -4,6 +4,7 @@ import type { CreateAppOptions } from "../config/http";
 import { endpoint, routeContext } from "../middleware/web-context";
 import { requireSession, requireAgent } from "../middleware/session";
 import { bodyLimit } from "../middleware/body-limit";
+import { csrfOrigin } from "../middleware/cors";
 import { fail } from "../controllers/response";
 import { MAX_AVATAR_REQUEST_BYTES, MAX_TRIP_MEDIA_REQUEST_BYTES } from "../controllers/schemas";
 import { createPlatformControllers } from "../controllers/platform";
@@ -20,6 +21,12 @@ import { createAgentControllers } from "../controllers/agent";
 
 export function createRoutes(container: Container, options: CreateAppOptions) {
   const router = Router({ strict: true, caseSensitive: true });
+  router.use(csrfOrigin(container.config.trustedOrigins));
+  const jsonBodyLimit = (maxSize = 64 * 1024) =>
+    bodyLimit({
+      maxSize,
+      onError: (c) => fail(c, "request_too_large", "Request too large", 413),
+    });
   const platform = createPlatformControllers(container);
   const invites = createInvitesControllers(container, options);
   const trips = createTripsControllers(container, options);
@@ -51,6 +58,7 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
     endpoint(platform.completeOAuth));
   router.post("/api/mobile-auth/oauth/exchange",
     routeContext("/api/mobile-auth/oauth/exchange"),
+    jsonBodyLimit(4096),
     endpoint(platform.exchangeOAuth));
   router.get("/api/health",
     routeContext("/api/health"),
@@ -137,6 +145,7 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.post("/api/trips",
     routeContext("/api/trips"),
     requireSession,
+    jsonBodyLimit(16_384),
     endpoint(trips.createTrip));
   router.get("/api/trips/:id",
     routeContext("/api/trips/:id"),
@@ -161,14 +170,17 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.patch("/api/trips/:id",
     routeContext("/api/trips/:id"),
     requireSession,
+    jsonBodyLimit(4096),
     endpoint(trips.updateTrip));
   router.post("/api/trips/:id/days",
     routeContext("/api/trips/:id/days"),
     requireSession,
+    jsonBodyLimit(4096),
     endpoint(itinerary.addDay));
   router.put("/api/trips/:id/days/order",
     routeContext("/api/trips/:id/days/order"),
     requireSession,
+    jsonBodyLimit(16_384),
     endpoint(itinerary.reorderDays));
   router.delete("/api/trips/:id/days/:day",
     routeContext("/api/trips/:id/days/:day"),
@@ -177,10 +189,12 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.patch("/api/trips/:id/days/:day",
     routeContext("/api/trips/:id/days/:day"),
     requireSession,
+    jsonBodyLimit(16_384),
     endpoint(itinerary.updateDay));
   router.post("/api/trips/:id/stops",
     routeContext("/api/trips/:id/stops"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(itinerary.addStop));
   router.post("/api/trips/:id/media",
     routeContext("/api/trips/:id/media"),
@@ -192,10 +206,12 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.patch("/api/trips/:id/stops/:stopId",
     routeContext("/api/trips/:id/stops/:stopId"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(itinerary.updateStop));
   router.put("/api/trips/:id/stops/:stopId/position",
     routeContext("/api/trips/:id/stops/:stopId/position"),
     requireSession,
+    jsonBodyLimit(4096),
     endpoint(itinerary.moveStop));
   router.post("/api/trips/:id/stops/:stopId/vote",
     routeContext("/api/trips/:id/stops/:stopId/vote"),
@@ -204,14 +220,17 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.post("/api/trips/:id/stops/:stopId/comments",
     routeContext("/api/trips/:id/stops/:stopId/comments"),
     requireSession,
+    jsonBodyLimit(16_384),
     endpoint(itinerary.addComment));
   router.post("/api/trips/:id/expenses",
     routeContext("/api/trips/:id/expenses"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(expenses.addExpense));
   router.patch("/api/trips/:id/expenses/:expenseId",
     routeContext("/api/trips/:id/expenses/:expenseId"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(expenses.updateExpense));
   router.get("/api/trips/:id/reservations",
     routeContext("/api/trips/:id/reservations"),
@@ -220,10 +239,12 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.post("/api/trips/:id/reservations",
     routeContext("/api/trips/:id/reservations"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(reservations.createReservation));
   router.patch("/api/trips/:id/reservations/:reservationId",
     routeContext("/api/trips/:id/reservations/:reservationId"),
     requireSession,
+    jsonBodyLimit(),
     endpoint(reservations.updateReservation));
   router.post("/api/trips/:id/reservations/:reservationId/cancel",
     routeContext("/api/trips/:id/reservations/:reservationId/cancel"),
@@ -236,6 +257,7 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.post("/api/trips/:id/invites",
     routeContext("/api/trips/:id/invites"),
     requireSession,
+    jsonBodyLimit(16_384),
     endpoint(invites.createInvite));
   router.post("/api/trip-invites/:token/accept",
     routeContext("/api/trip-invites/:token/accept"),
@@ -259,10 +281,12 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
   router.put("/api/users/preferences",
     routeContext("/api/users/preferences"),
     requireSession,
+    jsonBodyLimit(4096),
     endpoint(users.updatePreferences));
   router.put("/api/users/preferences/agent-panel",
     routeContext("/api/users/preferences/agent-panel"),
     requireSession,
+    jsonBodyLimit(4096),
     endpoint(users.updateAgentPanel));
   router.get("/api/agent/status",
     routeContext("/api/agent/status"),
@@ -277,11 +301,13 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
     routeContext("/api/trips/:tripId/agent/messages"),
     requireSession,
     requireAgent(container),
+    jsonBodyLimit(),
     endpoint(agent.postMessage));
   router.post("/api/trips/:tripId/agent/chat",
     routeContext("/api/trips/:tripId/agent/chat"),
     requireSession,
     requireAgent(container),
+    jsonBodyLimit(2 * 1024 * 1024),
     endpoint(agent.streamChat));
   router.get("/api/trips/:tripId/agent/events",
     routeContext("/api/trips/:tripId/agent/events"),
@@ -292,16 +318,19 @@ export function createRoutes(container: Container, options: CreateAppOptions) {
     routeContext("/api/trips/:tripId/agent/suggestions/:suggestionId/approve"),
     requireSession,
     requireAgent(container),
+    jsonBodyLimit(4096),
     endpoint(agent.approveSuggestion));
   router.post("/api/trips/:tripId/agent/suggestions/:suggestionId/apply",
     routeContext("/api/trips/:tripId/agent/suggestions/:suggestionId/apply"),
     requireSession,
     requireAgent(container),
+    jsonBodyLimit(4096),
     endpoint(agent.applySuggestion));
   router.post("/api/trips/:tripId/agent/suggestions/:suggestionId/dismiss",
     routeContext("/api/trips/:tripId/agent/suggestions/:suggestionId/dismiss"),
     requireSession,
     requireAgent(container),
+    jsonBodyLimit(4096),
     endpoint(agent.dismissSuggestion));
   return router;
 }

@@ -8,6 +8,7 @@ import { FxError } from "../../services/fx/fx-error";
 
 const DEFAULT_BASE_URL = "https://api.frankfurter.dev";
 const PROVIDER = "frankfurter";
+const REQUEST_TIMEOUT_MS = 10_000;
 
 interface FrankfurterRateRow {
   date?: string;
@@ -20,7 +21,10 @@ interface FrankfurterRateRow {
 export class FrankfurterClient implements FxClient {
   constructor(private baseUrl: string = DEFAULT_BASE_URL) {}
 
-  async fetchRates(query: FxRatesQuery): Promise<FxRatesSnapshot> {
+  async fetchRates(
+    query: FxRatesQuery,
+    signal?: AbortSignal,
+  ): Promise<FxRatesSnapshot> {
     const url = new URL("/v2/rates", this.baseUrl);
     url.searchParams.set("base", query.base);
     if (query.quotes && query.quotes.length > 0) {
@@ -30,10 +34,15 @@ export class FrankfurterClient implements FxClient {
       url.searchParams.set("date", query.date);
     }
 
+    const requestSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+
     let response: Response;
     try {
       response = await fetch(url, {
         headers: { Accept: "application/json" },
+        signal: requestSignal,
       });
     } catch (err) {
       throw new FxError(

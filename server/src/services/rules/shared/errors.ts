@@ -18,3 +18,14 @@ export class NotFoundError extends Error {
     this.name = "NotFoundError";
   }
 }
+
+/** Thrown when an authenticated route is reached without a valid session user. Mapped to HTTP 401. */
+export class UnauthorizedError extends Error {
+  constructor(
+    public code = "unauthenticated",
+    message = "Sign in required",
+  ) {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}

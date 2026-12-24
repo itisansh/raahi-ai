@@ -131,6 +131,20 @@ export function storageNamespaceOf(id: string): string {
     .join("");
 }
 
+/** Decode a hex-encoded storage namespace back to the original id, or null if malformed. */
+export function storageIdFromNamespace(namespace: string): string | null {
+  if (!namespace || !/^(?:[0-9a-f]{2})+$/i.test(namespace)) return null;
+  const bytes = new Uint8Array(namespace.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(namespace.slice(i * 2, i * 2 + 2), 16);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 const AVATAR_FILE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|webp)$/i;
 

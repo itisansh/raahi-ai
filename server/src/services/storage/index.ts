@@ -10,6 +10,7 @@ export {
   isManagedUploadPath,
   isTripMediaStoragePath,
   isTripOwnedMediaUrl,
+  storageIdFromNamespace,
   storageNamespaceOf,
   storagePathFromPublicUrl,
 } from "./image";

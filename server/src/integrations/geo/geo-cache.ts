@@ -1,46 +1,26 @@
+import { DEFAULT_TTL_CACHE_MAX_ENTRIES, TtlCache } from "../cache/ttl-cache";
+
 /**
- * In-memory cache with single-flight and stale-while-revalidate,
+ * In-memory cache with single-flight, stale-while-revalidate, and bounded size,
  * mirroring CachedWeatherClient for geo upstream calls.
  */
 export class GeoCache {
-  private cache = new Map<string, { value: unknown; expiresAt: number }>();
-  private inFlight = new Map<string, Promise<unknown>>();
+  private readonly store: TtlCache<unknown>;
 
-  constructor(private ttlMs: number) {}
-
-  async getOrLoad<T>(key: string, loader: () => Promise<T>): Promise<T> {
-    const cached = this.cache.get(key);
-    const now = Date.now();
-
-    if (cached && cached.expiresAt > now) {
-      return cached.value as T;
-    }
-
-    const stale = cached?.value as T | undefined;
-    const refresh = this.startRefresh(key, loader);
-
-    if (stale !== undefined) {
-      refresh.catch(() => {});
-      return stale;
-    }
-
-    return refresh;
+  constructor(
+    ttlMs: number,
+    maxEntries: number = DEFAULT_TTL_CACHE_MAX_ENTRIES,
+    now: () => number = Date.now,
+  ) {
+    this.store = new TtlCache<unknown>(ttlMs, maxEntries, now);
   }
 
-  private startRefresh<T>(key: string, loader: () => Promise<T>): Promise<T> {
-    let refresh = this.inFlight.get(key) as Promise<T> | undefined;
-    if (!refresh) {
-      refresh = loader()
-        .then((value) => {
-          this.cache.set(key, { value, expiresAt: Date.now() + this.ttlMs });
-          return value;
-        })
-        .finally(() => {
-          this.inFlight.delete(key);
-        });
-      this.inFlight.set(key, refresh);
-    }
-    return refresh;
+  get size(): number {
+    return this.store.size;
+  }
+
+  async getOrLoad<T>(key: string, loader: () => Promise<T>): Promise<T> {
+    return this.store.getOrLoad<T>(key, loader);
   }
 }
 

@@ -1,28 +1,44 @@
 import { initiatingAgentTurnId } from "../services";
+import { hasPendingApprovalResponse } from "../services/agent/approval-state";
 import type { Container } from "../config/container";
-import { ok } from "../controllers/response";
+import { ok, fail } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
 import type { CreateAppOptions } from "../config/http";
-import { createControllerHelpers } from "./helpers";
+import { createControllerHelpers, requireUser } from "./helpers";
 import { agentPostMessageSchema, agentChatSchema, agentApprovalSchema, agentEventsQuerySchema } from "./schemas";
 
 export function createAgentControllers(container: Container, options: CreateAppOptions) {
-  const { agentService } = container;
+  const { agentService, agentUserLimiter, agentTripLimiter } = container;
   const { deferOf } = createControllerHelpers(container, options);
+  const enforceAgentLimits = async (c: Parameters<Controller>[0], userId: string, tripId: string) => {
+    if (!(await agentUserLimiter.consume(userId))) {
+      c.header("Retry-After", "60");
+      return fail(c, "agent_rate_limited", "Too many assistant requests. Please retry shortly.", 429);
+    }
+    if (!(await agentTripLimiter.consume(tripId))) {
+      c.header("Retry-After", "60");
+      return fail(c, "agent_rate_limited", "Too many assistant requests for this trip. Please retry shortly.", 429);
+    }
+    return null;
+  };
   return {
     getHistory: async (c) =>
       ok(
         c,
-        await agentService!.getHistory(c.req.param("tripId")!, c.get("user")!.id),
+        await agentService!.getHistory(c.req.param("tripId")!, requireUser(c).id),
       ),
 
     postMessage: async (c) => {
+      const userId = requireUser(c).id;
+      const tripId = c.req.param("tripId")!;
+      const limited = await enforceAgentLimits(c, userId, tripId);
+      if (limited) return limited;
       const body = agentPostMessageSchema.parse(await c.req.json());
       return ok(
         c,
         await agentService!.postMessage(
-          c.req.param("tripId")!,
-          c.get("user")!.id,
+          tripId,
+          userId,
           {
             text: body.text,
             files: body.files,
@@ -37,23 +53,15 @@ export function createAgentControllers(container: Container, options: CreateAppO
     },
 
     streamChat: async (c) => {
+      const userId = requireUser(c).id;
+      const tripId = c.req.param("tripId")!;
+      const limited = await enforceAgentLimits(c, userId, tripId);
+      if (limited) return limited;
       const input = agentChatSchema.parse(await c.req.json());
       const clientMessages =
         input.messages ?? (input.message ? [input.message] : undefined);
 
-      const hasApprovalResponse = (clientMessages ?? []).some((m) =>
-        m.parts.some((p) => {
-          const state = (p as { state?: unknown }).state;
-          const approval = (p as { approval?: { approved?: unknown } }).approval;
-          return (
-            state === "approval-responded" ||
-            (typeof approval === "object" &&
-              approval !== null &&
-              typeof (approval as { approved?: unknown }).approved === "boolean" &&
-              state !== "approval-requested")
-          );
-        }),
-      );
+      const hasApprovalResponse = hasPendingApprovalResponse(clientMessages);
 
       // Prefer the latest user text (and its client id) from the UI message list.
       // Attachment-only turns still need the client id for history dedupe.
@@ -77,7 +85,6 @@ export function createAgentControllers(container: Container, options: CreateAppO
         }
       }
 
-      const tripId = c.req.param("tripId")!;
       const turnId = initiatingAgentTurnId(clientMessages, clientMessageId);
       c.set("agentContext", { tripId, turnId });
       c.header("x-agent-turn-id", turnId);
@@ -87,7 +94,7 @@ export function createAgentControllers(container: Container, options: CreateAppO
       // graceful shutdown waits until the assistant row is written.
       const response = await agentService!.streamChat(
         tripId,
-        c.get("user")!.id,
+        userId,
         {
           text,
           clientMessageId,
@@ -109,7 +116,7 @@ export function createAgentControllers(container: Container, options: CreateAppO
         c,
         await agentService!.listEvents(
           c.req.param("tripId")!,
-          c.get("user")!.id,
+          requireUser(c).id,
           afterSeq,
         ),
       );
@@ -122,7 +129,7 @@ export function createAgentControllers(container: Container, options: CreateAppO
         c,
         await agentService!.respondToSuggestion(
           c.req.param("tripId")!,
-          c.get("user")!.id,
+          requireUser(c).id,
           {
             id: body.id ?? suggestionId,
             approved: body.approved,
@@ -140,7 +147,7 @@ export function createAgentControllers(container: Container, options: CreateAppO
         c,
         await agentService!.respondToSuggestion(
           c.req.param("tripId")!,
-          c.get("user")!.id,
+          requireUser(c).id,
           {
             id: body.id ?? c.req.param("suggestionId"),
             approved: body.approved ?? true,
@@ -158,7 +165,7 @@ export function createAgentControllers(container: Container, options: CreateAppO
         c,
         await agentService!.respondToSuggestion(
           c.req.param("tripId")!,
-          c.get("user")!.id,
+          requireUser(c).id,
           {
             id: body.id ?? c.req.param("suggestionId"),
             approved: false,

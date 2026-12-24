@@ -22,6 +22,7 @@ import {
 import { createGeoProvider } from "../src/integrations/geo/create-geo-provider";
 import { OsmGeoProvider } from "../src/integrations/geo/osm/osm-geo-provider";
 import { GoogleGeoProvider } from "../src/integrations/geo/google/google-geo-provider";
+import { GeoCache } from "../src/integrations/geo/geo-cache";
 import { buildGeoReadTools } from "../src/integrations/ai/agent-model.ai-sdk";
 
 function place(overrides: Partial<GeoPlace> = {}): GeoPlace {
@@ -292,5 +293,35 @@ describe("geo agent tool wiring", () => {
       "routeCompute",
       "routeMatrix",
     ]);
+  });
+});
+
+describe("GeoCache", () => {
+  it("never exceeds maxEntries and sweeps expired entries before live ones", async () => {
+    let time = 0;
+    const cache = new GeoCache(100, 2, () => time);
+
+    await cache.getOrLoad("a", async () => "val-a");
+    time = 50;
+    await cache.getOrLoad("b", async () => "val-b");
+    expect(cache.size).toBe(2);
+
+    // At time=120, "a" is expired while "b" is still fresh.
+    time = 120;
+    await cache.getOrLoad("c", async () => "val-c");
+    expect(cache.size).toBe(2);
+
+    const loadB = vi.fn(async () => "new-b");
+    expect(await cache.getOrLoad("b", loadB)).toBe("val-b");
+    expect(loadB).not.toHaveBeenCalled();
+
+    // Now both "b" and "c" are fresh; inserting "d" evicts LRU ("c" since "b" was just accessed).
+    await cache.getOrLoad("d", async () => "val-d");
+    expect(cache.size).toBe(2);
+
+    const loadC = vi.fn(async () => "new-c");
+    expect(await cache.getOrLoad("c", loadC)).toBe("new-c");
+    expect(loadC).toHaveBeenCalledTimes(1);
+    expect(cache.size).toBe(2);
   });
 });

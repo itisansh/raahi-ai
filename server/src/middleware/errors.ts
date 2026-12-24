@@ -3,7 +3,7 @@ import { ZodError } from "zod";
 import { WeatherError } from "../services/weather/weather-error";
 import { FxError } from "../services/fx/fx-error";
 import { GeoError } from "../services/geo/geo-error";
-import { DomainError, NotFoundError } from "../services/rules/shared/errors";
+import { DomainError, NotFoundError, UnauthorizedError } from "../services/rules/shared/errors";
 import {
   ConflictError,
   ForbiddenError,
@@ -39,6 +39,12 @@ function reportServerError(
 export function handleError(err: Error, c: HttpContext, runtime: RuntimeName = "node") {
   if (err instanceof ZodError) {
     return fail(c, "validation_error", err.issues[0]?.message ?? "Invalid input", 400);
+  }
+  if (err instanceof SyntaxError && /\bJSON\b/i.test(err.message)) {
+    return fail(c, "invalid_json", "Invalid JSON body", 400);
+  }
+  if (err instanceof UnauthorizedError) {
+    return fail(c, err.code, err.message, 401);
   }
   if (err instanceof ForbiddenError) {
     return fail(c, err.code, err.message, 403);

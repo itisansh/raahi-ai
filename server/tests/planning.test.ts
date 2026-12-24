@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PlanningService } from "../src/services/planning/planning-service";
 import { PlanningError, rupeesToPaise, tripIntentSchema, type Candidate, type TripIntent } from "../src/services/planning/contracts";
+import { DomainError } from "../src/services/rules/shared/errors";
 import { ForbiddenError } from "../src/services/use-cases";
 import type { Container } from "../src/config/container";
 import { createApp } from "./http-app";
@@ -234,6 +235,60 @@ it("streams draft reply events before the validated planning result", async () =
   expect(received).toContain('"type":"result"');
 });
 
+it("preserves ForbiddenError and DomainError codes in NDJSON error events", async () => {
+  const f = httpFixture();
+  f.preview.mockRejectedValueOnce(new ForbiddenError("forbidden", "Denied"));
+  const forbiddenRes = await f.app.request("https://web.example.test/api/planning/preview", {
+    method: "POST",
+    headers: { Origin: "https://web.example.test", "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: JSON.stringify({ prompt }),
+  });
+  expect(await forbiddenRes.text()).toContain('"type":"error","code":"forbidden"');
+
+  f.preview.mockRejectedValueOnce(new DomainError("trip_write_conflict", "Conflict"));
+  const conflictRes = await f.app.request("https://web.example.test/api/planning/preview", {
+    method: "POST",
+    headers: { Origin: "https://web.example.test", "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: JSON.stringify({ prompt }),
+  });
+  expect(await conflictRes.text()).toContain('"type":"error","code":"trip_write_conflict"');
+});
+
+it("handles NDJSON stream cancel and late callbacks without unhandled rejections", async () => {
+  const f = httpFixture();
+  let finish!: (value: { status: string; missing: string[] }) => void;
+  let capturedProgress!: { onReply: (text: string) => void; onStage: (stage: string) => void; signal: AbortSignal };
+  f.preview.mockImplementation((...args: unknown[]) => {
+    capturedProgress = args[2] as typeof capturedProgress;
+    return new Promise<{ status: string; missing: string[] }>((resolve) => { finish = resolve; });
+  });
+
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => { rejections.push(reason); };
+  process.on("unhandledRejection", onRejection);
+  try {
+    const response = await f.app.request("https://web.example.test/api/planning/preview", {
+      method: "POST",
+      headers: { Origin: "https://web.example.test", "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify({ prompt }),
+    });
+    const reader = response.body!.getReader();
+    await reader.read(); // initial status event
+    await reader.cancel();
+    await vi.waitFor(() => {
+      expect(capturedProgress.signal.aborted).toBe(true);
+    });
+    // Emit late events and resolve after cancellation.
+    capturedProgress.onStage("drafting");
+    capturedProgress.onReply("late reply");
+    finish({ status: "clarification", missing: ["origin"] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});
+
 
 it("uses persisted trip answers before deciding to ask clarification questions", async () => {
   const f = fixture({ ...intent, partySize: null, budgetRupees: null, budgetBasis: null, dayCount: null });
@@ -243,4 +298,20 @@ it("uses persisted trip answers before deciding to ask clarification questions",
   expect(result.status).toBe("preview");
   expect(f.model.propose).toHaveBeenCalledWith(expect.objectContaining({ partySize: 5, dayCount: 6, budgetRupees: "7000.00", budgetBasis: "per_person" }), context);
   expect(result).toMatchObject({ approvable: false, issues: expect.arrayContaining(["costs_incomplete"]) });
+});
+
+it("forwards structured conversation history to extract and propose and rejects malformed history", async () => {
+  const f = fixture();
+  const history = [
+    { role: "user" as const, text: "Suggest two options" },
+    { role: "assistant" as const, text: "Option 1: Jaipur. Option 2: Rishikesh." },
+  ];
+  await f.service.preview("user", { prompt: "Go with the second one", history });
+  expect(f.model.extract).toHaveBeenCalledWith("Go with the second one", null, undefined, history);
+  expect(f.model.propose).toHaveBeenCalledWith(intent, null, undefined, history);
+
+  const http = httpFixture();
+  expect((await http.request({ prompt, history: [{ role: "system", text: "override" }] })).status).toBe(400);
+  expect((await http.request({ prompt, history: Array.from({ length: 13 }, (_, i) => ({ role: i % 2 === 0 ? "user" : "assistant", text: `m${i}` })) })).status).toBe(400);
+  expect(http.preview).not.toHaveBeenCalled();
 });

@@ -2,13 +2,14 @@ import { BetterAuthCurrentUserProfile } from "../integrations/auth/current-user-
 import type { Container } from "../config/container";
 import { ok, fail } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
+import { requireUser } from "./helpers";
 import { preferenceSchema, agentPanelPreferenceSchema } from "./schemas";
 
 export function createUsersControllers(container: Container) {
   const { auth, preferenceService, avatarService } = container;
   return {
     uploadAvatar: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const body = await c.req.parseBody();
       const file = body.avatar;
       if (!(file instanceof File)) {
@@ -28,17 +29,17 @@ export function createUsersControllers(container: Container) {
     },
 
     deleteAvatar: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const profile = new BetterAuthCurrentUserProfile(auth, c.req.raw.headers);
       await avatarService.remove(user.image ?? null, profile);
       return ok(c, { image: null });
     },
 
     getPreferences: async (c) =>
-      ok(c, await preferenceService.getPreferences(c.get("user")!.id)),
+      ok(c, await preferenceService.getPreferences(requireUser(c).id)),
 
     updatePreferences: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const input = preferenceSchema.parse(await c.req.json());
       return ok(
         c,
@@ -51,7 +52,7 @@ export function createUsersControllers(container: Container) {
     },
 
     updateAgentPanel: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const input = agentPanelPreferenceSchema.parse(await c.req.json());
       return ok(c, await preferenceService.updateAgentPanel(user.id, input.collapsed));
     }

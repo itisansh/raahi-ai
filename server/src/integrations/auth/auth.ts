@@ -44,6 +44,24 @@ export interface CreateAuthOptions {
 
 /** OTP lifetime in seconds (Better Auth emailOTP default is 300). */
 const OTP_EXPIRES_IN_SECONDS = 300;
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
+
+function normalizeDefaultCurrency(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new APIError("BAD_REQUEST", {
+      code: "INVALID_CURRENCY",
+      message: "defaultCurrency must be a valid ISO-4217 currency code",
+    });
+  }
+  const normalized = value.trim().toUpperCase();
+  if (!ISO_CURRENCIES.has(normalized)) {
+    throw new APIError("BAD_REQUEST", {
+      code: "INVALID_CURRENCY",
+      message: "defaultCurrency must be a valid ISO-4217 currency code",
+    });
+  }
+  return normalized;
+}
 
 
 /** Build Better Auth with verified email/password signup, optional
@@ -131,6 +149,7 @@ export function createAuth(
                                         try {
                                             const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
                                                 headers: { Authorization: `Bearer ${token.accessToken}` },
+                                                signal: AbortSignal.timeout(10_000),
                                             });
                                             if (res.ok) {
                                                 profile = (await res.json()) as Record<string, unknown>;
@@ -139,19 +158,12 @@ export function createAuth(
                                             console.error("Failed to fetch Google userinfo:", err);
                                         }
                                     }
-                                    if (!profile && token.idToken) {
-                                        try {
-                                            const payloadPart = token.idToken.split(".")[1];
-                                            if (payloadPart) {
-                                                profile = JSON.parse(
-                                                    Buffer.from(payloadPart, "base64url").toString("utf8"),
-                                                ) as Record<string, unknown>;
-                                            }
-                                        } catch (err) {
-                                            console.error("Failed to decode Google idToken:", err);
-                                        }
-                                    }
                                     if (!profile) return null;
+                                    const sub =
+                                        typeof profile.sub === "string" && profile.sub.length > 0
+                                            ? profile.sub
+                                            : null;
+                                    if (!sub) return null;
                                     const dto = mapGoogleProfileToDto(profile);
                                     const seed =
                                         dto.email ??
@@ -159,11 +171,11 @@ export function createAuth(
                                         crypto.randomUUID();
                                     return {
                                         user: {
-                                            id: dto.providerAccountId,
+                                            id: sub,
                                             name: dto.name ?? undefined,
                                             email: dto.email ?? undefined,
                                             image: resolveInitialAvatar(dto, seed),
-                                            emailVerified: Boolean(profile.email_verified ?? true),
+                                            emailVerified: profile.email_verified === true,
                                         },
                                         data: profile,
                                     };
@@ -220,9 +232,16 @@ export function createAuth(
             user: {
                 create: {
                     before: async (user) => {
-                        if (user.image) return;
-                        const seed = user.id ?? user.email ?? crypto.randomUUID();
-                        return { data: { ...user, image: generateUserAvatar(seed) } };
+                        const patch: Record<string, unknown> = {};
+                        if (!user.image) {
+                            const seed = user.id ?? user.email ?? crypto.randomUUID();
+                            patch.image = generateUserAvatar(seed);
+                        }
+                        if ("defaultCurrency" in user && user.defaultCurrency !== undefined) {
+                            patch.defaultCurrency = normalizeDefaultCurrency(user.defaultCurrency);
+                        }
+                        if (Object.keys(patch).length === 0) return;
+                        return { data: { ...user, ...patch } };
                     },
                     after: async (user) => {
                         if (!tripRepository || !loadSampleTripTemplate) return;
@@ -245,23 +264,25 @@ export function createAuth(
                 },
                 update: {
                     before: async (data) => {
-                        if (data.name === undefined) return;
-                        try {
-                            return {
-                                data: {
-                                    ...data,
-                                    name: normalizeDisplayName(data.name),
-                                },
-                            };
-                        } catch (error) {
-                            if (!(error instanceof UserProfileValidationError)) {
-                                throw error;
+                        const patch: Record<string, unknown> = {};
+                        if (data.name !== undefined) {
+                            try {
+                                patch.name = normalizeDisplayName(data.name);
+                            } catch (error) {
+                                if (!(error instanceof UserProfileValidationError)) {
+                                    throw error;
+                                }
+                                throw new APIError("BAD_REQUEST", {
+                                    code: "INVALID_DISPLAY_NAME",
+                                    message: error.message,
+                                });
                             }
-                            throw new APIError("BAD_REQUEST", {
-                                code: "INVALID_DISPLAY_NAME",
-                                message: error.message,
-                            });
                         }
+                        if ("defaultCurrency" in data && data.defaultCurrency !== undefined) {
+                            patch.defaultCurrency = normalizeDefaultCurrency(data.defaultCurrency);
+                        }
+                        if (Object.keys(patch).length === 0) return;
+                        return { data: { ...data, ...patch } };
                     },
                     after: async (user, ctx) => {
                         if (!options.profileProjection) return;

@@ -2,7 +2,7 @@ import type { Container } from "../config/container";
 import { ok } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
 import type { CreateAppOptions } from "../config/http";
-import { createControllerHelpers } from "./helpers";
+import { createControllerHelpers, requireUser } from "./helpers";
 import { createInviteSchema } from "./schemas";
 
 export function createInvitesControllers(container: Container, options: CreateAppOptions) {
@@ -21,7 +21,7 @@ export function createInvitesControllers(container: Container, options: CreateAp
     },
 
     createInvite: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const { previousToken, ...input } = createInviteSchema.parse(
         await c.req.json(),
       );
@@ -34,13 +34,17 @@ export function createInvitesControllers(container: Container, options: CreateAp
           input,
         )
         : await tripInviteService.createInvite(tripId, inviteActor(user), input);
-      const origin = c.req.header("origin") ?? config.trustedOrigins[0] ?? "";
+      const requestOrigin = c.req.header("origin");
+      const origin =
+        requestOrigin && config.trustedOrigins.includes(requestOrigin)
+          ? requestOrigin
+          : (config.trustedOrigins[0] ?? "");
       const url = `${origin.replace(/\/$/, "")}/invite/${created.token}`;
       return ok(c, { url, token: created.token, expiresAt: created.expiresAt }, 201);
     },
 
     acceptInvite: async (c) => {
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const result = await tripInviteService.acceptInvite(
         c.req.param("token"),
         inviteActor(user),

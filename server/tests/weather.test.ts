@@ -6,7 +6,7 @@ import type {
   WeatherForecastSnapshot,
 } from "../src/services/rules/weather";
 import { CachedWeatherClient } from "../src/integrations/weather/cached-weather-client";
-import { mapTimelineResponse } from "../src/integrations/weather/openweather-client";
+import { OpenWeatherMapClient, mapTimelineResponse } from "../src/integrations/weather/openweather-client";
 
 function snapshot(
   overrides: Partial<WeatherForecastSnapshot> = {},
@@ -315,5 +315,72 @@ describe("CachedWeatherClient", () => {
     await vi.waitFor(() => {
       expect(inner.fetchForecast).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("bounds cache size to maxEntries and evicts expired entries first", async () => {
+    let time = 0;
+    const inner: WeatherClient = {
+      fetchForecast: vi.fn(async (q) => snapshot({ lat: q.lat })),
+    };
+    const cached = new CachedWeatherClient(inner, 100, 2, () => time);
+    const baseQuery: WeatherForecastQuery = {
+      lat: 10,
+      lon: 20,
+      start: 1_720_000_000,
+      granularity: "daily",
+      lang: "en",
+      count: 10,
+    };
+
+    await cached.fetchForecast({ ...baseQuery, lat: 1 });
+    time = 50;
+    await cached.fetchForecast({ ...baseQuery, lat: 2 });
+    expect(cached.size).toBe(2);
+
+    time = 120;
+    await cached.fetchForecast({ ...baseQuery, lat: 3 });
+    expect(cached.size).toBe(2);
+
+    const hit = await cached.fetchForecast({ ...baseQuery, lat: 2 });
+    expect(hit.lat).toBe(2);
+    expect(inner.fetchForecast).toHaveBeenCalledTimes(3);
+
+    await cached.fetchForecast({ ...baseQuery, lat: 4 });
+    expect(cached.size).toBe(2);
+  });
+});
+
+describe("OpenWeatherMapClient", () => {
+  it("passes an abort timeout signal and composes caller signal", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        lat: 35,
+        lon: 139,
+        timezone: "UTC",
+        timezone_offset: 0,
+        data: [],
+      }),
+    );
+    try {
+      const client = new OpenWeatherMapClient("test-key");
+      const query: WeatherForecastQuery = {
+        lat: 35,
+        lon: 139,
+        start: 1_720_000_000,
+        granularity: "daily",
+        lang: "en",
+      };
+      await client.fetchForecast(query);
+      expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+
+      const caller = new AbortController();
+      const promise = client.fetchForecast(query, caller.signal);
+      await promise;
+      expect(fetchSpy.mock.calls[1]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+      caller.abort(new Error("cancelled"));
+      expect(fetchSpy.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

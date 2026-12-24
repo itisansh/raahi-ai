@@ -13,10 +13,15 @@ const GRANULARITY_TO_STEP: Record<WeatherGranularity, "1h" | "1day"> = {
   daily: "1day",
 };
 
+const REQUEST_TIMEOUT_MS = 10_000;
+
 export class OpenWeatherMapClient implements WeatherClient {
   constructor(private apiKey: string | undefined) {}
 
-  async fetchForecast(query: WeatherForecastQuery): Promise<WeatherForecastSnapshot> {
+  async fetchForecast(
+    query: WeatherForecastQuery,
+    signal?: AbortSignal,
+  ): Promise<WeatherForecastSnapshot> {
     if (!this.apiKey) {
       throw new WeatherError(
         "weather_not_configured",
@@ -35,7 +40,10 @@ export class OpenWeatherMapClient implements WeatherClient {
     url.searchParams.set("units", "metric");
     url.searchParams.set("lang", query.lang);
 
-    const res = await fetch(url);
+    const requestSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const res = await fetch(url, { signal: requestSignal });
     if (!res.ok) {
       const body = await res.text();
       const logUrl = new URL(url);

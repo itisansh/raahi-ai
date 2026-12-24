@@ -4,24 +4,27 @@ import type {
   WeatherForecastSnapshot,
   WeatherGranularity,
 } from "../../services/rules/weather";
-
-interface CacheEntry {
-  value: WeatherForecastSnapshot;
-  expiresAt: number;
-}
+import { DEFAULT_TTL_CACHE_MAX_ENTRIES, TtlCache } from "../cache/ttl-cache";
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const HOURLY_BUCKET_SECONDS = 60 * 60; // 1 h
 const DAILY_BUCKET_SECONDS = 10 * 24 * 60 * 60; // 10 days
 
 export class CachedWeatherClient implements WeatherClient {
-  private cache = new Map<string, CacheEntry>();
-  private inFlight = new Map<string, Promise<WeatherForecastSnapshot>>();
+  private readonly store: TtlCache<WeatherForecastSnapshot>;
 
   constructor(
     private client: WeatherClient,
-    private ttlMs: number = ONE_HOUR_MS,
-  ) {}
+    ttlMs: number = ONE_HOUR_MS,
+    maxEntries: number = DEFAULT_TTL_CACHE_MAX_ENTRIES,
+    now: () => number = Date.now,
+  ) {
+    this.store = new TtlCache<WeatherForecastSnapshot>(ttlMs, maxEntries, now);
+  }
+
+  get size(): number {
+    return this.store.size;
+  }
 
   async fetchForecast(query: WeatherForecastQuery): Promise<WeatherForecastSnapshot> {
     const cacheStart = bucketStart(query.granularity, query.start);
@@ -35,48 +38,13 @@ export class CachedWeatherClient implements WeatherClient {
       count,
     ].join(":");
 
-    const cached = this.cache.get(key);
-    const now = Date.now();
-
-    if (cached && cached.expiresAt > now) {
-      return cached.value;
-    }
-
-    const stale = cached?.value;
-    const refresh = this.startRefresh(key, {
-      ...query,
-      start: cacheStart,
-      count,
-    });
-
-    if (stale) {
-      // Return the stale response immediately and refresh in the background.
-      // If the refresh fails, we keep serving the stale entry until it succeeds.
-      refresh.catch(() => {});
-      return stale;
-    }
-
-    return refresh;
-  }
-
-  private startRefresh(
-    key: string,
-    query: WeatherForecastQuery,
-  ): Promise<WeatherForecastSnapshot> {
-    let refresh = this.inFlight.get(key);
-    if (!refresh) {
-      refresh = this.client
-        .fetchForecast(query)
-        .then((value) => {
-          this.cache.set(key, { value, expiresAt: Date.now() + this.ttlMs });
-          return value;
-        })
-        .finally(() => {
-          this.inFlight.delete(key);
-        });
-      this.inFlight.set(key, refresh);
-    }
-    return refresh;
+    return this.store.getOrLoad(key, () =>
+      this.client.fetchForecast({
+        ...query,
+        start: cacheStart,
+        count,
+      }),
+    );
   }
 }
 

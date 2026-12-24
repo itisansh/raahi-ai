@@ -11,7 +11,7 @@ function baseConfig(googleOAuth: AppConfig["googleOAuth"]): AppConfig {
   return {
     betterAuthSecret: "a-secure-test-secret-with-32-characters",
     betterAuthUrl: "https://api.example.test",
-    trustedOrigins: ["https://api.example.test", "opentrip://"],
+    trustedOrigins: ["https://api.example.test", "raahi://"],
     storage: {
       backend: "fs",
       root: "/data/uploads",
@@ -103,6 +103,10 @@ function createTestApp(options: {
     planningService: {} as Container["planningService"],
     proposalApprovalService: null,
     voiceTokenService: new VoiceTokenService(null, { consume: async () => false }),
+    agentUserLimiter: { consume: async () => true },
+    agentTripLimiter: { consume: async () => true },
+    weatherLimiter: { consume: async () => true },
+    fxLimiter: { consume: async () => true },
     agentService: null,
     trackDeferred: () => {},
     disposeAfterDeferred: async () => {},
@@ -173,7 +177,7 @@ describe("mobile OAuth start", () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe(
-      "opentrip://auth/callback?error=oauth_unavailable",
+      "raahi://auth/callback?error=oauth_unavailable",
     );
     expect(signInSocial).not.toHaveBeenCalled();
   });

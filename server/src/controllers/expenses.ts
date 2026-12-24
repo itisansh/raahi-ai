@@ -2,7 +2,7 @@ import type { Container } from "../config/container";
 import { ok } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
 import type { CreateAppOptions } from "../config/http";
-import { createControllerHelpers } from "./helpers";
+import { createControllerHelpers, requireUser } from "./helpers";
 import { expenseSchema } from "./schemas";
 
 export function createExpensesControllers(container: Container, options: CreateAppOptions) {
@@ -14,7 +14,7 @@ export function createExpensesControllers(container: Container, options: CreateA
       const dto = await tripService.addExpense(
         c.req.param("id"),
         input,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,
@@ -32,7 +32,7 @@ export function createExpensesControllers(container: Container, options: CreateA
         c.req.param("id"),
         expenseId,
         input,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,

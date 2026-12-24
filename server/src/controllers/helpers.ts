@@ -4,7 +4,16 @@ import type { Container } from "../config/container";
 import { captureException, logger } from "../integrations/observability";
 import type { HttpContext } from "../middleware/web-context";
 import type { CreateAppOptions } from "../config/http";
+import { UnauthorizedError } from "../services/rules/shared/errors";
+export { UnauthorizedError };
 type Session = Container["auth"]["$Infer"]["Session"];
+
+/** Return the authenticated user attached by session middleware, or throw `UnauthorizedError`. */
+export function requireUser(c: HttpContext): Session["user"] {
+  const user = c.get("user");
+  if (!user) throw new UnauthorizedError();
+  return user;
+}
 
 export function createControllerHelpers(container: Container, options: CreateAppOptions) {
   const { agentService } = container;

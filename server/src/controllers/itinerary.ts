@@ -3,7 +3,7 @@ import type { Container } from "../config/container";
 import { ok, fail } from "../controllers/response";
 import type { Controller } from "../middleware/web-context";
 import type { CreateAppOptions } from "../config/http";
-import { createControllerHelpers } from "./helpers";
+import { createControllerHelpers, requireUser } from "./helpers";
 import { moveStopSchema, updateStopSchema, dayNumberSchema, commentSchema } from "./schemas";
 
 export function createItineraryControllers(container: Container, options: CreateAppOptions) {
@@ -11,14 +11,14 @@ export function createItineraryControllers(container: Container, options: Create
   const { deferOf, notifyAgent } = createControllerHelpers(container, options);
   return {
     addDay: async (c) =>
-      ok(c, await tripService.addDay(c.req.param("id"), c.get("user")!.id), 201),
+      ok(c, await tripService.addDay(c.req.param("id"), requireUser(c).id), 201),
 
     reorderDays: async (c) => {
       const { order } = reorderDaysSchema.parse(await c.req.json());
       const dto = await tripService.reorderDays(
         c.req.param("id"),
         order,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,
@@ -34,7 +34,7 @@ export function createItineraryControllers(container: Container, options: Create
       const dto = await tripService.deleteDay(
         c.req.param("id"),
         dayNumber,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,
@@ -52,7 +52,7 @@ export function createItineraryControllers(container: Container, options: Create
         c.req.param("id"),
         dayNumber,
         input,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,
@@ -68,7 +68,7 @@ export function createItineraryControllers(container: Container, options: Create
       const dto = await tripService.insertStop(
         c.req.param("id"),
         input,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       notifyAgent(c, {
         tripId: dto.id,
@@ -87,7 +87,7 @@ export function createItineraryControllers(container: Container, options: Create
       }
       const url = await tripMediaService.upload(
         c.req.param("id"),
-        c.get("user")!.id,
+        requireUser(c).id,
         {
           content: new Uint8Array(await file.arrayBuffer()),
           claimedMimeType: file.type,
@@ -104,7 +104,7 @@ export function createItineraryControllers(container: Container, options: Create
         c.req.param("id"),
         stopId,
         input,
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       const stopName = dto.stops.find((s) => s.id === stopId)?.name ?? stopId;
       notifyAgent(c, {
@@ -122,7 +122,7 @@ export function createItineraryControllers(container: Container, options: Create
       const dto = await tripService.moveStop(
         c.req.param("id"),
         { stopId, ...input },
-        c.get("user")!.id,
+        requireUser(c).id,
       );
       const stopName = dto.stops.find((s) => s.id === stopId)?.name ?? stopId;
       notifyAgent(c, {
@@ -140,13 +140,13 @@ export function createItineraryControllers(container: Container, options: Create
         await tripService.toggleVote(
           c.req.param("id"),
           c.req.param("stopId"),
-          c.get("user")!.id,
+          requireUser(c).id,
         ),
       ),
 
     addComment: async (c) => {
       const { text } = commentSchema.parse(await c.req.json());
-      const user = c.get("user")!;
+      const user = requireUser(c);
       const stopId = c.req.param("stopId");
       const dto = await tripService.addComment(
         c.req.param("id"),

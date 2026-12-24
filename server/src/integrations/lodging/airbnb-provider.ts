@@ -343,6 +343,9 @@ export class AirbnbLodgingProvider implements LodgingProvider {
   }
 
   private buildListingUrl(query: LodgingDetailQuery): URL {
+    if (!/^\d+$/.test(query.id)) {
+      throw new LodgingError("lodging_invalid_id", "Airbnb listing id must be numeric");
+    }
     const listingUrl = new URL(`${BASE_URL}/rooms/${query.id}`);
     if (query.checkin) listingUrl.searchParams.set("check_in", query.checkin);
     if (query.checkout) {
